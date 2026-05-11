@@ -1,0 +1,25 @@
+# Python virtual environment
+venv/
+
+# HDF5 datasets (usually large, not tracked)
+*.hdf5
+*.csv
+
+# Image/data directories (if they are large or generated)
+train-image/
+test-image/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS / editor files
+.DS_Store
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Optional: CSVs if they are large/generated (only if not needed in repo)
+# *.csv
