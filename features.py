@@ -15,10 +15,10 @@ import matplotlib.pyplot as plt
 BATCH_SIZE = 32
 EPOCHS = 500
 LR = 1e-3
-patience = 20
+patience = 50
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-num_workers = num_workers = min(4, os.cpu_count() or 1)
+num_workers = min(4, os.cpu_count() or 1)
 
 
 hdf5 = h5py.File("train-image.hdf5", "r")
