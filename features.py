@@ -149,7 +149,6 @@ best_val_mae = float("inf")
 best_epoch = 0
 best_train_mae = float("inf")
 no_improve_epochs = 0
-patience = 20
 
 train_losses = []
 val_losses = []
