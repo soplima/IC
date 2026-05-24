@@ -220,7 +220,8 @@ for epoch in range(EPOCHS):
         print(f"\nEarly stopping at epoch {epoch + 1}")
         break
 
-    epochs = range(1, len(train_losses) + 1)
+
+epochs = range(1, len(train_losses) + 1)
 
 plt.plot(epochs, train_losses, label="Train MAE")
 plt.plot(epochs, val_losses, label="Val MAE")
