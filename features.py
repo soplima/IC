@@ -6,11 +6,18 @@ import torch
 import cv2
 import h5py
 import torch.nn as nn
-from sklearn.model_selection import train_test_split
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 import matplotlib.pyplot as plt
+from sklearn.model_selection import GroupShuffleSplit
 
+# %%
+print("CUDA disponível:", torch.cuda.is_available())
+print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)
+print("Device atual:", torch.device("cuda" if torch.cuda.is_available() else "cpu"))
+print(torch.cuda.memory_allocated())
+print(torch.cuda.memory_reserved())
 # %%
 BATCH_SIZE = 32
 EPOCHS = 500
@@ -58,22 +65,30 @@ class ISICDataset(Dataset):
 # %%
 train_df = pd.read_csv("train-metadata.csv")
 
-train_val_df, test_df = train_test_split(
-    train_df, test_size=0.2, random_state=42, stratify=train_df["target"]
+gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+
+train_idx, test_idx = next(gss.split(train_df, groups=train_df["patient_id"]))
+
+train_val_df = train_df.iloc[train_idx]
+test_df = train_df.iloc[test_idx]
+
+cancer_patients = train_val_df[train_val_df["target"] == 1]["patient_id"].unique()
+non_cancer_patients = train_val_df[train_val_df["target"] == 0]["patient_id"].unique()
+
+selected_non_cancer = np.random.choice(
+    non_cancer_patients, size=len(cancer_patients), replace=False
 )
 
-cancer_df = train_val_df[train_val_df["target"] == 1]
-non_cancer_df = train_val_df[train_val_df["target"] == 0]
+selected_patients = np.concatenate([cancer_patients, selected_non_cancer])
 
-remaining = 10000 - len(cancer_df)
+balanced_df = train_val_df[train_val_df["patient_id"].isin(selected_patients)]
 
-non_cancer_sample = non_cancer_df.sample(n=remaining, random_state=42)
+gss = GroupShuffleSplit(n_splits=1, test_size=0.125, random_state=42)
 
-train_df = pd.concat([cancer_df, non_cancer_sample]).sample(frac=1, random_state=42)
+train_idx, val_idx = next(gss.split(balanced_df, groups=balanced_df["patient_id"]))
 
-train_df, val_df = train_test_split(
-    train_df, test_size=0.125, random_state=42, stratify=train_df["target"]
-)
+train_df = balanced_df.iloc[train_idx]
+val_df = balanced_df.iloc[val_idx]
 
 # %%
 train_ds = ISICDataset(train_df, hdf5)
@@ -102,45 +117,75 @@ test_loader = DataLoader(
     pin_memory=True,
 )
 
-
 # %%
-class CNN(nn.Module):
+
+
+class ResidualBlock(nn.Module):
+    def __init__(self, channels):
+        super().__init__()
+
+        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1)
+        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1)
+
+        self.bn1 = nn.BatchNorm2d(channels)
+        self.bn2 = nn.BatchNorm2d(channels)
+
+    def forward(self, x):
+        identity = x
+
+        out = F.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+
+        out += identity
+        out = F.relu(out)
+
+        return out
+
+
+class SmallResNet(nn.Module):
     def __init__(self):
         super().__init__()
 
-        self.features = nn.Sequential(
+        self.stem = nn.Sequential(
             nn.Conv2d(3, 32, 3, padding=1),
             nn.ReLU(),
-            nn.Conv2d(32, 32, 3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(32, 64, 3, padding=1),
-            nn.ReLU(),
-            nn.Conv2d(64, 64, 3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(64, 128, 3, padding=1),
-            nn.ReLU(),
-            nn.AdaptiveAvgPool2d(1),
         )
 
-        self.regressor = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(128, 128),
-            nn.ReLU(),
-            nn.Linear(128, 64),
-            nn.ReLU(),
-            nn.Linear(64, 1),
+        self.layer1 = ResidualBlock(32)
+        self.down1 = nn.MaxPool2d(2)
+
+        self.layer2 = ResidualBlock(32)
+        self.down2 = nn.MaxPool2d(2)
+
+        self.layer3 = ResidualBlock(32)
+
+        self.pool = nn.AdaptiveAvgPool2d(1)
+
+        self.head = nn.Sequential(
+            nn.Flatten(), nn.Linear(32, 64), nn.ReLU(), nn.Linear(64, 1)
         )
 
     def forward(self, x):
-        return self.regressor(self.features(x))
+        x = self.stem(x)
+
+        x = self.layer1(x)
+        x = self.down1(x)
+
+        x = self.layer2(x)
+        x = self.down2(x)
+
+        x = self.layer3(x)
+
+        x = self.pool(x)
+        x = self.head(x)
+
+        return x
 
 
 # %%
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-model = CNN().to(device)
+model = SmallResNet().to(device)
 
 criterion = nn.L1Loss()
 optimizer = torch.optim.Adam(model.parameters(), lr=LR)
