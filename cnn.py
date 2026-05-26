@@ -5,19 +5,35 @@ import numpy as np
 import torch
 import cv2
 import h5py
+import logging
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 from sklearn.model_selection import GroupShuffleSplit
+import matplotlib
 
+matplotlib.use("Agg")
 # %%
 print("CUDA disponível:", torch.cuda.is_available())
 print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)
 print("Device atual:", torch.device("cuda" if torch.cuda.is_available() else "cpu"))
 print(torch.cuda.memory_allocated())
 print(torch.cuda.memory_reserved())
+# %%
+logging.basicConfig(
+    filename="training.log",
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+)
+
+
+def log(msg):
+    print(msg)
+    logging.info(msg)
+
+
 # %%
 BATCH_SIZE = 32
 EPOCHS = 500
@@ -248,12 +264,12 @@ for epoch in range(EPOCHS):
         torch.save(model.state_dict(), "best_model.pth")
 
         no_improve_epochs = 0
-        print(f"\nNew best model: epoch {best_epoch} | val MAE {best_val_mae:.4f}\n")
+        log(f"\nNew best model: epoch {best_epoch} | val MAE {best_val_mae:.4f}\n")
 
     else:
         no_improve_epochs += 1
 
-    print(
+    log(
         f"Epoch {epoch + 1} | "
         f"Train MAE: {train_mean:.4f} | "
         f"Val MAE: {val_mean:.4f} | "
@@ -261,7 +277,7 @@ for epoch in range(EPOCHS):
     )
 
     if no_improve_epochs >= patience:
-        print(f"\nEarly stopping at epoch {epoch + 1}")
+        log(f"\nEarly stopping at epoch {epoch + 1}")
         break
 
 
