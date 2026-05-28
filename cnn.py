@@ -35,7 +35,7 @@ def log(msg):
 
 
 # %%
-BATCH_SIZE = 32
+BATCH_SIZE = 64
 EPOCHS = 500
 LR = 1e-3
 patience = 50
@@ -112,7 +112,7 @@ val_ds = ISICDataset(val_df, hdf5)
 
 train_loader = DataLoader(
     train_ds,
-    batch_size=32,
+    batch_size=64,
     shuffle=True,
     num_workers=num_workers,
     pin_memory=True,
@@ -120,14 +120,14 @@ train_loader = DataLoader(
 
 val_loader = DataLoader(
     val_ds,
-    batch_size=32,
+    batch_size=64,
     num_workers=num_workers,
     pin_memory=True,
 )
 
 test_loader = DataLoader(
     ISICDataset(test_df, hdf5),
-    batch_size=32,
+    batch_size=64,
     shuffle=False,
     num_workers=num_workers,
     pin_memory=True,
@@ -137,17 +137,26 @@ test_loader = DataLoader(
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, channels):
+    def __init__(self, in_channels, out_channels=None):
         super().__init__()
 
-        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1)
-        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1)
+        out_channels = out_channels or in_channels
 
-        self.bn1 = nn.BatchNorm2d(channels)
-        self.bn2 = nn.BatchNorm2d(channels)
+        self.conv1 = nn.Conv2d(in_channels, out_channels, 3, padding=1)
+        self.conv2 = nn.Conv2d(out_channels, out_channels, 3, padding=1)
+
+        self.bn1 = nn.BatchNorm2d(out_channels)
+        self.bn2 = nn.BatchNorm2d(out_channels)
+
+        # handles channel mismatch in skip connection
+        self.skip = (
+            nn.Identity()
+            if in_channels == out_channels
+            else nn.Conv2d(in_channels, out_channels, 1)
+        )
 
     def forward(self, x):
-        identity = x
+        identity = self.skip(x)
 
         out = F.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
@@ -163,22 +172,30 @@ class SmallResNet(nn.Module):
         super().__init__()
 
         self.stem = nn.Sequential(
-            nn.Conv2d(3, 32, 3, padding=1),
+            nn.Conv2d(3, 64, 3, padding=1),
+            nn.BatchNorm2d(64),
             nn.ReLU(),
         )
 
-        self.layer1 = ResidualBlock(32)
+        self.layer1 = ResidualBlock(64, 64)
         self.down1 = nn.MaxPool2d(2)
 
-        self.layer2 = ResidualBlock(32)
+        self.layer2 = ResidualBlock(64, 128)
         self.down2 = nn.MaxPool2d(2)
 
-        self.layer3 = ResidualBlock(32)
+        self.layer3 = ResidualBlock(128, 256)
+        self.down3 = nn.MaxPool2d(2)
+
+        self.layer4 = ResidualBlock(256, 256)
 
         self.pool = nn.AdaptiveAvgPool2d(1)
 
         self.head = nn.Sequential(
-            nn.Flatten(), nn.Linear(32, 64), nn.ReLU(), nn.Linear(64, 1)
+            nn.Flatten(),
+            nn.Linear(256, 128),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(128, 1),
         )
 
     def forward(self, x):
@@ -191,6 +208,9 @@ class SmallResNet(nn.Module):
         x = self.down2(x)
 
         x = self.layer3(x)
+        x = self.down3(x)
+
+        x = self.layer4(x)
 
         x = self.pool(x)
         x = self.head(x)
