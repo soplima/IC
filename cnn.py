@@ -73,7 +73,9 @@ class ISICDataset(Dataset):
         # converter para tensor
         image = torch.tensor(image, dtype=torch.float32).permute(2, 0, 1) / 255.0
 
-        label = torch.tensor(row["clin_size_long_diam_mm"], dtype=torch.float32)
+        label_raw = row["clin_size_long_diam_mm"]
+        # Aplicando logaritmo para o treino
+        label = torch.tensor(np.log(label_raw), dtype=torch.float32)
 
         return image, label
 
@@ -137,26 +139,17 @@ test_loader = DataLoader(
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, in_channels, out_channels=None):
+    def __init__(self, channels):
         super().__init__()
 
-        out_channels = out_channels or in_channels
+        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1)
+        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1)
 
-        self.conv1 = nn.Conv2d(in_channels, out_channels, 3, padding=1)
-        self.conv2 = nn.Conv2d(out_channels, out_channels, 3, padding=1)
-
-        self.bn1 = nn.BatchNorm2d(out_channels)
-        self.bn2 = nn.BatchNorm2d(out_channels)
-
-        # handles channel mismatch in skip connection
-        self.skip = (
-            nn.Identity()
-            if in_channels == out_channels
-            else nn.Conv2d(in_channels, out_channels, 1)
-        )
+        self.bn1 = nn.BatchNorm2d(channels)
+        self.bn2 = nn.BatchNorm2d(channels)
 
     def forward(self, x):
-        identity = self.skip(x)
+        identity = x
 
         out = F.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
@@ -172,30 +165,22 @@ class SmallResNet(nn.Module):
         super().__init__()
 
         self.stem = nn.Sequential(
-            nn.Conv2d(3, 64, 3, padding=1),
-            nn.BatchNorm2d(64),
+            nn.Conv2d(3, 32, 3, padding=1),
             nn.ReLU(),
         )
 
-        self.layer1 = ResidualBlock(64, 64)
+        self.layer1 = ResidualBlock(32)
         self.down1 = nn.MaxPool2d(2)
 
-        self.layer2 = ResidualBlock(64, 128)
+        self.layer2 = ResidualBlock(32)
         self.down2 = nn.MaxPool2d(2)
 
-        self.layer3 = ResidualBlock(128, 256)
-        self.down3 = nn.MaxPool2d(2)
-
-        self.layer4 = ResidualBlock(256, 256)
+        self.layer3 = ResidualBlock(32)
 
         self.pool = nn.AdaptiveAvgPool2d(1)
 
         self.head = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(256, 128),
-            nn.ReLU(),
-            nn.Dropout(0.2),
-            nn.Linear(128, 1),
+            nn.Flatten(), nn.Linear(32, 64), nn.ReLU(), nn.Linear(64, 1)
         )
 
     def forward(self, x):
@@ -208,9 +193,6 @@ class SmallResNet(nn.Module):
         x = self.down2(x)
 
         x = self.layer3(x)
-        x = self.down3(x)
-
-        x = self.layer4(x)
 
         x = self.pool(x)
         x = self.head(x)
@@ -236,30 +218,37 @@ val_losses = []
 
 for epoch in range(EPOCHS):
     model.train()
-    epoch_train_losses = []
+    epoch_train_losses_for_metrics = []
 
     loop = tqdm(train_loader, desc=f"Epoch {epoch + 1}")
 
     for imgs, labels in loop:
         imgs = imgs.to(device)
-        labels = labels.to(device).view(-1, 1)
+        labels = labels.to(device).view(-1, 1)  # Esses labels já estão em escala LOG
 
-        preds = model(imgs)
-        loss = criterion(preds, labels)
+        preds = model(imgs)  # Predição em escala LOG
+        loss = criterion(
+            preds, labels
+        )  # Loss calculada na escala LOG para estabilizar gradientes
 
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
 
-        epoch_train_losses.append(loss.item())
-        loop.set_postfix(mae=loss.item())
+        # Para exibir a métrica real em milímetros no tqdm:
+        preds_mm = torch.exp(preds)
+        labels_mm = torch.exp(labels)
+        mae_real_mm = F.l1_loss(preds_mm, labels_mm).item()
 
-    train_mean = np.mean(epoch_train_losses)
-    train_std = np.std(epoch_train_losses)
+        epoch_train_losses_for_metrics.append(mae_real_mm)
+        loop.set_postfix(mae_mm=f"{mae_real_mm:.4f}")
+
+    train_mean = np.mean(epoch_train_losses_for_metrics)
+    train_std = np.std(epoch_train_losses_for_metrics)
     train_losses.append(train_mean)
 
     model.eval()
-    epoch_val_losses = []
+    epoch_val_losses_for_metrics = []
 
     with torch.no_grad():
         for imgs, labels in val_loader:
@@ -267,11 +256,15 @@ for epoch in range(EPOCHS):
             labels = labels.to(device).view(-1, 1)
 
             preds = model(imgs)
-            loss = criterion(preds, labels)
 
-            epoch_val_losses.append(loss.item())
+            # Convertendo de volta para milímetros para avaliar o desempenho real
+            preds_mm = torch.exp(preds)
+            labels_mm = torch.exp(labels)
+            mae_real_mm = F.l1_loss(preds_mm, labels_mm).item()
 
-    val_mean = np.mean(epoch_val_losses)
+            epoch_val_losses_for_metrics.append(mae_real_mm)
+
+    val_mean = np.mean(epoch_val_losses_for_metrics)
     val_losses.append(val_mean)
 
     torch.save(model.state_dict(), f"model_epoch_{epoch + 1}.pth")
@@ -343,7 +336,7 @@ best_metrics.to_csv("best_metrics.csv", index=False)
 model.load_state_dict(torch.load("best_model.pth", map_location=device))
 model.eval()
 
-test_losses = []
+test_losses_real = []
 
 with torch.no_grad():
     for imgs, labels in test_loader:
@@ -351,13 +344,17 @@ with torch.no_grad():
         labels = labels.to(device).view(-1, 1)
 
         preds = model(imgs)
-        loss = criterion(preds, labels)
 
-        test_losses.append(loss.item())
+        # Revertendo a escala para milímetros
+        preds_mm = torch.exp(preds)
+        labels_mm = torch.exp(labels)
+        loss_mm = F.l1_loss(preds_mm, labels_mm)
 
-test_mae = np.mean(test_losses)
+        test_losses_real.append(loss_mm.item())
 
-print("\nFINAL RESULTS")
+test_mae = np.mean(test_losses_real)
+
+print("\nFINAL RESULTS (IN MM)")
 print("Best Epoch:", best_epoch)
 print("Best Val MAE:", best_val_mae)
 print("Test MAE:", test_mae)
