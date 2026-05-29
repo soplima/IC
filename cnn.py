@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 import matplotlib.pyplot as plt
+from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import GroupShuffleSplit
 import matplotlib
 
@@ -49,10 +50,11 @@ hdf5 = h5py.File("train-image.hdf5", "r")
 
 # %%
 class ISICDataset(Dataset):
-    def __init__(self, df, hdf5_file, transform=None):
+    def __init__(self, df, hdf5_file, target_scaler, transform=None):
         self.df = df.reset_index(drop=True)
         self.hdf5 = hdf5_file
         self.transform = transform
+        self.target_scaler = target_scaler
 
     def __len__(self):
         return len(self.df)
@@ -68,14 +70,16 @@ class ISICDataset(Dataset):
 
         # decodificar imagem
         image = cv2.imdecode(image, cv2.IMREAD_COLOR)
-        image = cv2.resize(image, (224, 224))
+        image = cv2.resize(image, (139, 139))
 
         # converter para tensor
         image = torch.tensor(image, dtype=torch.float32).permute(2, 0, 1) / 255.0
 
         label_raw = row["clin_size_long_diam_mm"]
-        # Aplicando logaritmo para o treino
-        label = torch.tensor(np.log(label_raw), dtype=torch.float32)
+
+        label_scaled = self.target_scaler.transform([[label_raw]])[0][0]
+
+        label = torch.tensor(label_scaled, dtype=torch.float32)
 
         return image, label
 
@@ -93,7 +97,9 @@ test_df = train_df.iloc[test_idx]
 cancer_patients = train_val_df[train_val_df["target"] == 1]["patient_id"].unique()
 non_cancer_patients = train_val_df[train_val_df["target"] == 0]["patient_id"].unique()
 
-selected_non_cancer = np.random.choice(
+rng = np.random.default_rng(42)
+
+selected_non_cancer = rng.choice(
     non_cancer_patients, size=len(cancer_patients), replace=False
 )
 
@@ -108,9 +114,18 @@ train_idx, val_idx = next(gss.split(balanced_df, groups=balanced_df["patient_id"
 train_df = balanced_df.iloc[train_idx]
 val_df = balanced_df.iloc[val_idx]
 
+target_scaler = StandardScaler()
+
+train_targets = train_df[["clin_size_long_diam_mm"]].values
+
+target_scaler.fit(train_targets)
+
 # %%
-train_ds = ISICDataset(train_df, hdf5)
-val_ds = ISICDataset(val_df, hdf5)
+train_ds = ISICDataset(train_df, hdf5, target_scaler)
+
+val_ds = ISICDataset(val_df, hdf5, target_scaler)
+
+test_ds = ISICDataset(test_df, hdf5, target_scaler)
 
 train_loader = DataLoader(
     train_ds,
@@ -128,7 +143,7 @@ val_loader = DataLoader(
 )
 
 test_loader = DataLoader(
-    ISICDataset(test_df, hdf5),
+    test_ds,
     batch_size=64,
     shuffle=False,
     num_workers=num_workers,
@@ -224,21 +239,21 @@ for epoch in range(EPOCHS):
 
     for imgs, labels in loop:
         imgs = imgs.to(device)
-        labels = labels.to(device).view(-1, 1)  # Esses labels já estão em escala LOG
+        labels = labels.to(device).view(-1, 1)  # Labels padronizados com StandardScaler
 
-        preds = model(imgs)  # Predição em escala LOG
-        loss = criterion(
-            preds, labels
-        )  # Loss calculada na escala LOG para estabilizar gradientes
+        preds = model(imgs)  # Predição em escala padronizada
+        loss = criterion(preds, labels)  # Loss no espaço padronizado (z-score)
 
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
 
         # Para exibir a métrica real em milímetros no tqdm:
-        preds_mm = torch.exp(preds)
-        labels_mm = torch.exp(labels)
-        mae_real_mm = F.l1_loss(preds_mm, labels_mm).item()
+        preds_real = target_scaler.inverse_transform(preds.detach().cpu().numpy())
+
+        labels_real = target_scaler.inverse_transform(labels.detach().cpu().numpy())
+
+        mae_real_mm = np.mean(np.abs(preds_real - labels_real))
 
         epoch_train_losses_for_metrics.append(mae_real_mm)
         loop.set_postfix(mae_mm=f"{mae_real_mm:.4f}")
@@ -258,9 +273,11 @@ for epoch in range(EPOCHS):
             preds = model(imgs)
 
             # Convertendo de volta para milímetros para avaliar o desempenho real
-            preds_mm = torch.exp(preds)
-            labels_mm = torch.exp(labels)
-            mae_real_mm = F.l1_loss(preds_mm, labels_mm).item()
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+
+            mae_real_mm = np.mean(np.abs(preds_real - labels_real))
 
             epoch_val_losses_for_metrics.append(mae_real_mm)
 
@@ -346,9 +363,11 @@ with torch.no_grad():
         preds = model(imgs)
 
         # Revertendo a escala para milímetros
-        preds_mm = torch.exp(preds)
-        labels_mm = torch.exp(labels)
-        loss_mm = F.l1_loss(preds_mm, labels_mm)
+        preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+
+        labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+
+        loss_mm = np.mean(np.abs(preds_real - labels_real))
 
         test_losses_real.append(loss_mm.item())
 
