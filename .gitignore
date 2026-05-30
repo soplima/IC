@@ -22,6 +22,13 @@ __pycache__/
 *.log
 *.pth
 *.png
+*.gv
+model_architecture
+model_architecture.md
+check.py
+evaluate.py
+visualize_model.py
+
 
 # Optional: CSVs if they are large/generated (only if not needed in repo)
 # *.csv
