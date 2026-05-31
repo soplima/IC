@@ -36,10 +36,11 @@ def log(msg):
 
 
 # %%
-BATCH_SIZE = 64
+BATCH_SIZE = 256
 EPOCHS = 500
 LR = 1e-3
-patience = 50
+PATIENCE = 25
+MIN_DELTA = 0.0
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 num_workers = min(4, os.cpu_count() or 1)
@@ -129,7 +130,7 @@ test_ds = ISICDataset(test_df, hdf5, target_scaler)
 
 train_loader = DataLoader(
     train_ds,
-    batch_size=64,
+    batch_size=BATCH_SIZE,
     shuffle=True,
     num_workers=num_workers,
     pin_memory=True,
@@ -137,14 +138,14 @@ train_loader = DataLoader(
 
 val_loader = DataLoader(
     val_ds,
-    batch_size=64,
+    batch_size=BATCH_SIZE,
     num_workers=num_workers,
     pin_memory=True,
 )
 
 test_loader = DataLoader(
     test_ds,
-    batch_size=64,
+    batch_size=BATCH_SIZE,
     shuffle=False,
     num_workers=num_workers,
     pin_memory=True,
@@ -154,25 +155,30 @@ test_loader = DataLoader(
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, channels):
+    def __init__(self, in_channels, out_channels):
         super().__init__()
 
-        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1)
-        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1)
+        self.conv1 = nn.Conv2d(in_channels, out_channels, 3, padding=1)
 
-        self.bn1 = nn.BatchNorm2d(channels)
-        self.bn2 = nn.BatchNorm2d(channels)
+        self.conv2 = nn.Conv2d(out_channels, out_channels, 3, padding=1)
+
+        self.bn1 = nn.BatchNorm2d(out_channels)
+        self.bn2 = nn.BatchNorm2d(out_channels)
+
+        if in_channels != out_channels:
+            self.shortcut = nn.Conv2d(in_channels, out_channels, 1)
+        else:
+            self.shortcut = nn.Identity()
 
     def forward(self, x):
-        identity = x
+        identity = self.shortcut(x)
 
         out = F.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
 
         out += identity
-        out = F.relu(out)
 
-        return out
+        return F.relu(out)
 
 
 class SmallResNet(nn.Module):
@@ -184,18 +190,18 @@ class SmallResNet(nn.Module):
             nn.ReLU(),
         )
 
-        self.layer1 = ResidualBlock(32)
+        self.layer1 = ResidualBlock(32, 32)
         self.down1 = nn.MaxPool2d(2)
 
-        self.layer2 = ResidualBlock(32)
+        self.layer2 = ResidualBlock(32, 64)
         self.down2 = nn.MaxPool2d(2)
 
-        self.layer3 = ResidualBlock(32)
+        self.layer3 = ResidualBlock(64, 128)
 
         self.pool = nn.AdaptiveAvgPool2d(1)
 
         self.head = nn.Sequential(
-            nn.Flatten(), nn.Linear(32, 64), nn.ReLU(), nn.Linear(64, 1)
+            nn.Flatten(), nn.Linear(128, 256), nn.ReLU(), nn.Linear(256, 1)
         )
 
     def forward(self, x):
@@ -286,7 +292,7 @@ for epoch in range(EPOCHS):
 
     torch.save(model.state_dict(), f"model_epoch_{epoch + 1}.pth")
 
-    if val_mean < best_val_mae:
+    if val_mean < best_val_mae - MIN_DELTA:
         best_val_mae = val_mean
         best_epoch = epoch + 1
         best_train_mae = train_mean
@@ -306,7 +312,7 @@ for epoch in range(EPOCHS):
         f"Train STD: {train_std:.4f}"
     )
 
-    if no_improve_epochs >= patience:
+    if no_improve_epochs >= PATIENCE:
         log(f"\nEarly stopping at epoch {epoch + 1}")
         break
 
