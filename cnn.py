@@ -41,6 +41,8 @@ EPOCHS = 500
 LR = 1e-3
 PATIENCE = 25
 MIN_DELTA = 0.0
+MODELS_DIR = "models"
+os.makedirs(MODELS_DIR, exist_ok=True)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 num_workers = min(4, os.cpu_count() or 1)
@@ -290,14 +292,17 @@ for epoch in range(EPOCHS):
     val_mean = np.mean(epoch_val_losses_for_metrics)
     val_losses.append(val_mean)
 
-    torch.save(model.state_dict(), f"model_epoch_{epoch + 1}.pth")
+    torch.save(
+        model.state_dict(),
+        os.path.join(MODELS_DIR, f"model_epoch_{epoch + 1}.pth"),
+    )
 
     if val_mean < best_val_mae - MIN_DELTA:
         best_val_mae = val_mean
         best_epoch = epoch + 1
         best_train_mae = train_mean
 
-        torch.save(model.state_dict(), "best_model.pth")
+        torch.save(model.state_dict(), os.path.join(MODELS_DIR, "best_model.pth"))
 
         no_improve_epochs = 0
         log(f"\nNew best model: epoch {best_epoch} | val MAE {best_val_mae:.4f}\n")
@@ -356,7 +361,12 @@ best_metrics.to_csv("best_metrics.csv", index=False)
 
 # %%
 # TEST
-model.load_state_dict(torch.load("best_model.pth", map_location=device))
+model.load_state_dict(
+    torch.load(
+        os.path.join(MODELS_DIR, "best_model.pth"),
+        map_location=device,
+    )
+)
 model.eval()
 
 test_losses_real = []
