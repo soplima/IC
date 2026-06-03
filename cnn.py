@@ -1,5 +1,6 @@
 # %%
 import os
+import joblib
 import pandas as pd
 import numpy as np
 import torch
@@ -122,6 +123,7 @@ target_scaler = StandardScaler()
 train_targets = train_df[["clin_size_long_diam_mm"]].values
 
 target_scaler.fit(train_targets)
+joblib.dump(target_scaler, "target_scaler.pkl")
 
 # %%
 train_ds = ISICDataset(train_df, hdf5, target_scaler)
