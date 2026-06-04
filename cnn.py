@@ -396,3 +396,43 @@ print("Best Epoch:", best_epoch)
 print("Best Val MAE:", best_val_mae)
 print("Test MAE:", test_mae)
 # %%
+# ==========================================
+# HISTOGRAMA DAS PREDIÇÕES NO TESTE
+# ==========================================
+
+all_preds = []
+all_labels = []
+
+with torch.no_grad():
+    for imgs, labels in test_loader:
+        imgs = imgs.to(device)
+        labels = labels.to(device).view(-1, 1)
+
+        preds = model(imgs)
+
+        preds_real = target_scaler.inverse_transform(preds.cpu().numpy()).flatten()
+
+        labels_real = target_scaler.inverse_transform(labels.cpu().numpy()).flatten()
+
+        all_preds.extend(preds_real)
+        all_labels.extend(labels_real)
+
+all_preds = np.array(all_preds)
+all_labels = np.array(all_labels)
+
+plt.figure(figsize=(10, 6))
+
+plt.hist(all_labels, bins=40, alpha=0.5, label="True sizes")
+
+plt.hist(all_preds, bins=40, alpha=0.5, label="Predicted sizes")
+
+plt.xlabel("Lesion size (mm)")
+plt.ylabel("Count")
+plt.title("Test Set: True vs Predicted Distribution")
+plt.legend()
+
+plt.savefig("test_prediction_histogram.png", dpi=300, bbox_inches="tight")
+
+plt.close()
+
+print("Saved test_prediction_histogram.png")
