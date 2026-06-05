@@ -400,39 +400,69 @@ print("Test MAE:", test_mae)
 # HISTOGRAMA DAS PREDIÇÕES NO TESTE
 # ==========================================
 
-all_preds = []
-all_labels = []
 
-with torch.no_grad():
-    for imgs, labels in test_loader:
-        imgs = imgs.to(device)
-        labels = labels.to(device).view(-1, 1)
+def evaluate_and_collect(loader):
+    preds_accumulator = []
+    labels_accumulator = []
+    losses_real = []
 
-        preds = model(imgs)
+    with torch.no_grad():
+        for imgs, labels in loader:
+            imgs = imgs.to(device)
+            labels = labels.to(device).view(-1, 1)
 
-        preds_real = target_scaler.inverse_transform(preds.cpu().numpy()).flatten()
+            preds = model(imgs)
 
-        labels_real = target_scaler.inverse_transform(labels.cpu().numpy()).flatten()
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy()).flatten()
+            labels_real = target_scaler.inverse_transform(
+                labels.cpu().numpy()
+            ).flatten()
 
-        all_preds.extend(preds_real)
-        all_labels.extend(labels_real)
+            preds_accumulator.extend(preds_real)
+            labels_accumulator.extend(labels_real)
+            losses_real.append(np.mean(np.abs(preds_real - labels_real)))
 
-all_preds = np.array(all_preds)
-all_labels = np.array(all_labels)
+    return preds_accumulator, labels_accumulator, np.mean(losses_real)
 
-plt.figure(figsize=(10, 6))
 
-plt.hist(all_labels, bins=40, alpha=0.5, label="True sizes")
+# 1. Run evaluation on Test Set
+test_preds, test_labels, test_mae = evaluate_and_collect(test_loader)
 
-plt.hist(all_preds, bins=40, alpha=0.5, label="Predicted sizes")
+print("\nFINAL RESULTS (IN MM)")
+print("Best Epoch:", best_epoch)
+print("Best Val MAE:", best_val_mae)
+print("Test MAE:", test_mae)
 
-plt.xlabel("Lesion size (mm)")
-plt.ylabel("Count")
-plt.title("Test Set: True vs Predicted Distribution")
-plt.legend()
+# 2. Run evaluation on Train Set for comparisons
+train_preds, train_labels, _ = evaluate_and_collect(train_loader)
 
-plt.savefig("test_prediction_histogram.png", dpi=300, bbox_inches="tight")
 
-plt.close()
+# Reusable plot routine
+def save_histogram(true_sizes, predicted_sizes, output_filename, title_text):
+    plt.figure(figsize=(10, 6))
+    plt.hist(true_sizes, bins=40, alpha=0.5, label="True sizes")
+    plt.hist(predicted_sizes, bins=40, alpha=0.5, label="Predicted sizes")
+    plt.xlabel("Lesion size (mm)")
+    plt.ylabel("Count")
+    plt.title(title_text)
+    plt.legend()
+    plt.savefig(output_filename, dpi=300, bbox_inches="tight")
+    plt.close()
+    print(f"Saved {output_filename}")
 
-print("Saved test_prediction_histogram.png")
+
+# Automatically generate both plots right here
+save_histogram(
+    test_labels,
+    test_preds,
+    "test_prediction_histogram.png",
+    "Test Set: True vs Predicted Distribution",
+)
+save_histogram(
+    train_labels,
+    train_preds,
+    "train_prediction_histogram.png",
+    "Train Set: True vs Predicted Distribution",
+)
+
+hdf5.close()
