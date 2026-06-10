@@ -1,5 +1,6 @@
 # %%
 import os
+import json
 import joblib
 import pandas as pd
 import numpy as np
@@ -15,6 +16,7 @@ import matplotlib.pyplot as plt
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import GroupShuffleSplit
 import matplotlib
+import optuna
 
 matplotlib.use("Agg")
 # %%
@@ -31,6 +33,110 @@ logging.basicConfig(
 )
 
 
+def objetivo(trial):
+
+    lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
+    channels = trial.suggest_categorical("channels", [16, 32, 64])
+    hidden = trial.suggest_categorical("hidden", [128, 256, 512])
+    batch_size = trial.suggest_categorical("batch_size", [64, 128, 256])
+    weight_decay = trial.suggest_float(
+        "weight_decay",
+        1e-8,
+        1e-2,
+        log=True,
+    )
+
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        pin_memory=True,
+    )
+
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+    )
+
+    model = SmallResNet(
+        channels=channels,
+        hidden=hidden,
+    ).to(device)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=lr,
+        weight_decay=weight_decay,
+    )
+
+    criterion = nn.SmoothL1Loss(beta=0.5)
+
+    best_val = float("inf")
+
+    for epoch in range(SEARCH_EPOCHS):
+        model.train()
+
+        for imgs, labels in train_loader:
+            imgs = imgs.to(device)
+            labels = labels.to(device).view(-1, 1)
+
+            preds = model(imgs)
+
+            loss = criterion(preds, labels)
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+        model.eval()
+
+        val_maes = []
+
+        with torch.no_grad():
+            for imgs, labels in val_loader:
+                imgs = imgs.to(device)
+                labels = labels.to(device).view(-1, 1)
+
+                preds = model(imgs)
+
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+
+                mae = np.mean(np.abs(preds_real - labels_real))
+
+                val_maes.append(mae)
+
+        val_mae = np.mean(val_maes)
+
+        best_val = min(best_val, val_mae)
+
+        trial.report(val_mae, epoch)
+
+        if trial.should_prune():
+            del model
+            torch.cuda.empty_cache()
+            raise optuna.TrialPruned()
+
+    del model
+    torch.cuda.empty_cache()
+
+    return best_val
+
+
+study = optuna.create_study(
+    study_name="isic_regression",
+    storage="sqlite:///optuna.db",
+    load_if_exists=True,
+    direction="minimize",
+    pruner=optuna.pruners.MedianPruner(),
+)
+
+
 def log(msg):
     print(msg)
     logging.info(msg)
@@ -38,11 +144,17 @@ def log(msg):
 
 # %%
 BATCH_SIZE = 256
+SEARCH_EPOCHS = 15
+PATIENCE = 20
 EPOCHS = 500
-LR = 1e-3
-PATIENCE = 25
-MIN_DELTA = 0.0
 MODELS_DIR = "models"
+MEAN = torch.tensor([0.69545362, 0.51893698, 0.41532722], dtype=torch.float32).view(
+    3, 1, 1
+)
+
+STD = torch.tensor([0.14249375, 0.13443020, 0.12528705], dtype=torch.float32).view(
+    3, 1, 1
+)
 os.makedirs(MODELS_DIR, exist_ok=True)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -73,11 +185,25 @@ class ISICDataset(Dataset):
         image = np.frombuffer(img_bytes, np.uint8)
 
         # decodificar imagem
-        image = cv2.imdecode(image, cv2.IMREAD_COLOR)
-        image = cv2.resize(image, (139, 139))
+        image = cv2.imdecode(
+            image,
+            cv2.IMREAD_COLOR,
+        )
+
+        image = cv2.cvtColor(
+            image,
+            cv2.COLOR_BGR2RGB,
+        )
+
+        image = cv2.resize(
+            image,
+            (139, 139),
+        )
 
         # converter para tensor
         image = torch.tensor(image, dtype=torch.float32).permute(2, 0, 1) / 255.0
+
+        image = (image - MEAN) / STD
 
         label_raw = row["clin_size_long_diam_mm"]
 
@@ -86,76 +212,6 @@ class ISICDataset(Dataset):
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
         return image, label
-
-
-# %%
-train_df = pd.read_csv("train-metadata.csv")
-
-gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-
-train_idx, test_idx = next(gss.split(train_df, groups=train_df["patient_id"]))
-
-train_val_df = train_df.iloc[train_idx]
-test_df = train_df.iloc[test_idx]
-
-cancer_patients = train_val_df[train_val_df["target"] == 1]["patient_id"].unique()
-non_cancer_patients = train_val_df[train_val_df["target"] == 0]["patient_id"].unique()
-
-rng = np.random.default_rng(42)
-
-selected_non_cancer = rng.choice(
-    non_cancer_patients, size=len(cancer_patients), replace=False
-)
-
-selected_patients = np.concatenate([cancer_patients, selected_non_cancer])
-
-balanced_df = train_val_df[train_val_df["patient_id"].isin(selected_patients)]
-
-gss = GroupShuffleSplit(n_splits=1, test_size=0.125, random_state=42)
-
-train_idx, val_idx = next(gss.split(balanced_df, groups=balanced_df["patient_id"]))
-
-train_df = balanced_df.iloc[train_idx]
-val_df = balanced_df.iloc[val_idx]
-
-target_scaler = StandardScaler()
-
-train_targets = train_df[["clin_size_long_diam_mm"]].values
-
-target_scaler.fit(train_targets)
-joblib.dump(target_scaler, "target_scaler.pkl")
-
-# %%
-train_ds = ISICDataset(train_df, hdf5, target_scaler)
-
-val_ds = ISICDataset(val_df, hdf5, target_scaler)
-
-test_ds = ISICDataset(test_df, hdf5, target_scaler)
-
-train_loader = DataLoader(
-    train_ds,
-    batch_size=BATCH_SIZE,
-    shuffle=True,
-    num_workers=num_workers,
-    pin_memory=True,
-)
-
-val_loader = DataLoader(
-    val_ds,
-    batch_size=BATCH_SIZE,
-    num_workers=num_workers,
-    pin_memory=True,
-)
-
-test_loader = DataLoader(
-    test_ds,
-    batch_size=BATCH_SIZE,
-    shuffle=False,
-    num_workers=num_workers,
-    pin_memory=True,
-)
-
-# %%
 
 
 class ResidualBlock(nn.Module):
@@ -186,26 +242,29 @@ class ResidualBlock(nn.Module):
 
 
 class SmallResNet(nn.Module):
-    def __init__(self):
+    def __init__(self, channels=32, hidden=256):
         super().__init__()
 
         self.stem = nn.Sequential(
-            nn.Conv2d(3, 32, 3, padding=1),
+            nn.Conv2d(3, channels, 3, padding=1),
             nn.ReLU(),
         )
 
-        self.layer1 = ResidualBlock(32, 32)
+        self.layer1 = ResidualBlock(channels, channels)
         self.down1 = nn.MaxPool2d(2)
 
-        self.layer2 = ResidualBlock(32, 64)
+        self.layer2 = ResidualBlock(channels, channels * 2)
         self.down2 = nn.MaxPool2d(2)
 
-        self.layer3 = ResidualBlock(64, 128)
+        self.layer3 = ResidualBlock(channels * 2, channels * 4)
 
         self.pool = nn.AdaptiveAvgPool2d(1)
 
         self.head = nn.Sequential(
-            nn.Flatten(), nn.Linear(128, 256), nn.ReLU(), nn.Linear(256, 1)
+            nn.Flatten(),
+            nn.Linear(channels * 4, hidden),
+            nn.ReLU(),
+            nn.Linear(hidden, 1),
         )
 
     def forward(self, x):
@@ -226,54 +285,97 @@ class SmallResNet(nn.Module):
 
 
 # %%
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+train_df = pd.read_csv("train-metadata.csv")
 
-model = SmallResNet().to(device)
+gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+train_idx, test_idx = next(gss.split(train_df, groups=train_df["patient_id"]))
 
-criterion = nn.L1Loss()
-optimizer = torch.optim.Adam(model.parameters(), lr=LR)
+train_val_df = train_df.iloc[train_idx]
+test_df = train_df.iloc[test_idx]
+
 # %%
-best_val_mae = float("inf")
-best_epoch = 0
-best_train_mae = float("inf")
-no_improve_epochs = 0
+gss2 = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
 
-train_losses = []
-val_losses = []
+train_idx2, val_idx2 = next(gss2.split(train_val_df, groups=train_val_df["patient_id"]))
+
+train_df_final = train_val_df.iloc[train_idx2]
+val_df_final = train_val_df.iloc[val_idx2]
+
+target_scaler = StandardScaler()
+target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
+
+joblib.dump(target_scaler, "target_scaler.pkl")
+
+train_ds = ISICDataset(train_df_final, hdf5, target_scaler)
+
+val_ds = ISICDataset(val_df_final, hdf5, target_scaler)
+
+test_ds = ISICDataset(test_df, hdf5, target_scaler)
+
+test_loader = DataLoader(
+    test_ds,
+    batch_size=BATCH_SIZE,
+    shuffle=False,
+    num_workers=num_workers,
+    pin_memory=True,
+)
+
+# %%
+
+study.optimize(objetivo, n_trials=30, show_progress_bar=True)
+print("Best MAE:", study.best_value)
+print("Best Params:", study.best_params)
+best = study.best_params
+
+model = SmallResNet(channels=best["channels"], hidden=best["hidden"]).to(device)
+
+optimizer = torch.optim.AdamW(
+    model.parameters(), lr=best["lr"], weight_decay=best["weight_decay"]
+)
+
+criterion = nn.SmoothL1Loss(beta=0.5)
+
+train_loader = DataLoader(
+    train_ds,
+    batch_size=best["batch_size"],
+    shuffle=True,
+    num_workers=num_workers,
+    pin_memory=True,
+)
+
+val_loader = DataLoader(
+    val_ds,
+    batch_size=best["batch_size"],
+    shuffle=False,
+    num_workers=num_workers,
+    pin_memory=True,
+)
+
+best_val_mae = float("inf")
+epochs_without_improvement = 0
 
 for epoch in range(EPOCHS):
     model.train()
-    epoch_train_losses_for_metrics = []
 
-    loop = tqdm(train_loader, desc=f"Epoch {epoch + 1}")
+    train_bar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{EPOCHS}", leave=False)
 
-    for imgs, labels in loop:
+    for imgs, labels in train_bar:
         imgs = imgs.to(device)
-        labels = labels.to(device).view(-1, 1)  # Labels padronizados com StandardScaler
+        labels = labels.to(device).view(-1, 1)
 
-        preds = model(imgs)  # Predição em escala padronizada
-        loss = criterion(preds, labels)  # Loss no espaço padronizado (z-score)
+        preds = model(imgs)
+
+        loss = criterion(preds, labels)
 
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
 
-        # Para exibir a métrica real em milímetros no tqdm:
-        preds_real = target_scaler.inverse_transform(preds.detach().cpu().numpy())
-
-        labels_real = target_scaler.inverse_transform(labels.detach().cpu().numpy())
-
-        mae_real_mm = np.mean(np.abs(preds_real - labels_real))
-
-        epoch_train_losses_for_metrics.append(mae_real_mm)
-        loop.set_postfix(mae_mm=f"{mae_real_mm:.4f}")
-
-    train_mean = np.mean(epoch_train_losses_for_metrics)
-    train_std = np.std(epoch_train_losses_for_metrics)
-    train_losses.append(train_mean)
+        train_bar.set_postfix(loss=f"{loss.item():.4f}")
 
     model.eval()
-    epoch_val_losses_for_metrics = []
+
+    val_maes = []
 
     with torch.no_grad():
         for imgs, labels in val_loader:
@@ -282,87 +384,30 @@ for epoch in range(EPOCHS):
 
             preds = model(imgs)
 
-            # Convertendo de volta para milímetros para avaliar o desempenho real
             preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
 
             labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
-            mae_real_mm = np.mean(np.abs(preds_real - labels_real))
+            val_maes.append(np.mean(np.abs(preds_real - labels_real)))
 
-            epoch_val_losses_for_metrics.append(mae_real_mm)
+    val_mae = np.mean(val_maes)
 
-    val_mean = np.mean(epoch_val_losses_for_metrics)
-    val_losses.append(val_mean)
+    print(f"Epoch {epoch + 1} | Val MAE = {val_mae:.4f}")
 
-    torch.save(
-        model.state_dict(),
-        os.path.join(MODELS_DIR, f"model_epoch_{epoch + 1}.pth"),
-    )
-
-    if val_mean < best_val_mae - MIN_DELTA:
-        best_val_mae = val_mean
-        best_epoch = epoch + 1
-        best_train_mae = train_mean
+    if val_mae < best_val_mae:
+        best_val_mae = val_mae
+        epochs_without_improvement = 0
 
         torch.save(model.state_dict(), os.path.join(MODELS_DIR, "best_model.pth"))
-
-        no_improve_epochs = 0
-        log(f"\nNew best model: epoch {best_epoch} | val MAE {best_val_mae:.4f}\n")
-
     else:
-        no_improve_epochs += 1
+        epochs_without_improvement += 1
 
-    log(
-        f"Epoch {epoch + 1} | "
-        f"Train MAE: {train_mean:.4f} | "
-        f"Val MAE: {val_mean:.4f} | "
-        f"Train STD: {train_std:.4f}"
-    )
-
-    if no_improve_epochs >= PATIENCE:
-        log(f"\nEarly stopping at epoch {epoch + 1}")
+    if epochs_without_improvement >= PATIENCE:
+        print(f"Early stopping na época {epoch + 1}")
         break
 
 
-epochs = range(1, len(train_losses) + 1)
-
-plt.plot(epochs, train_losses, label="Train MAE")
-plt.plot(epochs, val_losses, label="Val MAE")
-
-plt.xlabel("Epoch")
-plt.ylabel("MAE")
-plt.title("Learning Curve")
-plt.legend()
-
-plt.savefig("validation_curve.png", dpi=300, bbox_inches="tight")
-plt.close()
-
 # %%
-# SAVE METRICS
-metrics_df = pd.DataFrame(
-    {
-        "epoch": range(1, len(train_losses) + 1),
-        "train_mae": train_losses,
-        "val_mae": val_losses,
-    }
-)
-
-metrics_df.to_csv("metrics.csv", index=False)
-
-# %%
-# BEST METRICS
-best_metrics = pd.DataFrame(
-    {
-        "best_epoch": [best_epoch],
-        "best_train_mae": [best_train_mae],
-        "best_val_mae": [best_val_mae],
-    }
-)
-
-best_metrics.to_csv("best_metrics.csv", index=False)
-
-# %%
-# TEST
 model.load_state_dict(
     torch.load(
         os.path.join(MODELS_DIR, "best_model.pth"),
@@ -390,79 +435,16 @@ with torch.no_grad():
         test_losses_real.append(loss_mm.item())
 
 test_mae = np.mean(test_losses_real)
-
-print("\nFINAL RESULTS (IN MM)")
-print("Best Epoch:", best_epoch)
-print("Best Val MAE:", best_val_mae)
-print("Test MAE:", test_mae)
-# %%
-# ==========================================
-# HISTOGRAMA DAS PREDIÇÕES NO TESTE
-# ==========================================
+print(f"Test MAE = {test_mae:.4f} mm")
 
 
-def evaluate_and_collect(loader):
-    preds_accumulator = []
-    labels_accumulator = []
-    losses_real = []
+with open("final_results.txt", "w") as f:
+    f.write(f"Best Optuna MAE: {study.best_value}\n")
+    f.write(f"Best Params: {study.best_params}\n")
+    f.write(f"Test MAE: {test_mae:.4f}\n")
 
-    with torch.no_grad():
-        for imgs, labels in loader:
-            imgs = imgs.to(device)
-            labels = labels.to(device).view(-1, 1)
+with open("best_params.json", "w") as f:
+    json.dump(study.best_params, f, indent=4)
 
-            preds = model(imgs)
-
-            preds_real = target_scaler.inverse_transform(preds.cpu().numpy()).flatten()
-            labels_real = target_scaler.inverse_transform(
-                labels.cpu().numpy()
-            ).flatten()
-
-            preds_accumulator.extend(preds_real)
-            labels_accumulator.extend(labels_real)
-            losses_real.append(np.mean(np.abs(preds_real - labels_real)))
-
-    return preds_accumulator, labels_accumulator, np.mean(losses_real)
-
-
-# 1. Run evaluation on Test Set
-test_preds, test_labels, test_mae = evaluate_and_collect(test_loader)
-
-print("\nFINAL RESULTS (IN MM)")
-print("Best Epoch:", best_epoch)
-print("Best Val MAE:", best_val_mae)
-print("Test MAE:", test_mae)
-
-# 2. Run evaluation on Train Set for comparisons
-train_preds, train_labels, _ = evaluate_and_collect(train_loader)
-
-
-# Reusable plot routine
-def save_histogram(true_sizes, predicted_sizes, output_filename, title_text):
-    plt.figure(figsize=(10, 6))
-    plt.hist(true_sizes, bins=40, alpha=0.5, label="True sizes")
-    plt.hist(predicted_sizes, bins=40, alpha=0.5, label="Predicted sizes")
-    plt.xlabel("Lesion size (mm)")
-    plt.ylabel("Count")
-    plt.title(title_text)
-    plt.legend()
-    plt.savefig(output_filename, dpi=300, bbox_inches="tight")
-    plt.close()
-    print(f"Saved {output_filename}")
-
-
-# Automatically generate both plots right here
-save_histogram(
-    test_labels,
-    test_preds,
-    "test_prediction_histogram.png",
-    "Test Set: True vs Predicted Distribution",
-)
-save_histogram(
-    train_labels,
-    train_preds,
-    "train_prediction_histogram.png",
-    "Train Set: True vs Predicted Distribution",
-)
 
 hdf5.close()
