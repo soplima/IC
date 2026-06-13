@@ -118,10 +118,14 @@ def objetivo(trial):
         trial.report(val_mae, epoch)
 
         if trial.should_prune():
+            del optimizer
+            del criterion
             del model
             torch.cuda.empty_cache()
             raise optuna.TrialPruned()
 
+    del train_loader
+    del val_loader
     del model
     torch.cuda.empty_cache()
 
@@ -161,23 +165,33 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 num_workers = min(4, os.cpu_count() or 1)
 
 
-hdf5 = h5py.File("train-image.hdf5", "r")
+HDF5_PATH = "train-image.hdf5"
 
 
 # %%
 class ISICDataset(Dataset):
-    def __init__(self, df, hdf5_file, target_scaler, transform=None):
+    def __init__(self, df, hdf5_path, target_scaler, transform=None):
         self.df = df.reset_index(drop=True)
-        self.hdf5 = hdf5_file
+        self.hdf5_path = hdf5_path
         self.transform = transform
-        self.target_scaler = target_scaler
+
+        self.target_mean = target_scaler.mean_[0]
+        self.target_scale = target_scaler.scale_[0]
+
+        self.hdf5 = None
+
+    def __del__(self):
+        if self.hdf5 is not None:
+            self.hdf5.close()
 
     def __len__(self):
         return len(self.df)
 
     def __getitem__(self, idx):
-        row = self.df.iloc[idx]
+        if self.hdf5 is None:
+            self.hdf5 = h5py.File(self.hdf5_path, "r")
 
+        row = self.df.iloc[idx]
         img_id = row["isic_id"]
         img_bytes = self.hdf5[img_id][()]
 
@@ -206,8 +220,7 @@ class ISICDataset(Dataset):
         image = (image - MEAN) / STD
 
         label_raw = row["clin_size_long_diam_mm"]
-
-        label_scaled = self.target_scaler.transform([[label_raw]])[0][0]
+        label_scaled = (label_raw - self.target_mean) / self.target_scale
 
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
@@ -305,12 +318,12 @@ target_scaler = StandardScaler()
 target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
 
 joblib.dump(target_scaler, "target_scaler.pkl")
+HDF5_PATH = "train-image.hdf5"
+train_ds = ISICDataset(train_df_final, HDF5_PATH, target_scaler)
 
-train_ds = ISICDataset(train_df_final, hdf5, target_scaler)
+val_ds = ISICDataset(val_df_final, HDF5_PATH, target_scaler)
 
-val_ds = ISICDataset(val_df_final, hdf5, target_scaler)
-
-test_ds = ISICDataset(test_df, hdf5, target_scaler)
+test_ds = ISICDataset(test_df, HDF5_PATH, target_scaler)
 
 test_loader = DataLoader(
     test_ds,
@@ -341,6 +354,7 @@ train_loader = DataLoader(
     shuffle=True,
     num_workers=num_workers,
     pin_memory=True,
+    persistent_workers=True,
 )
 
 val_loader = DataLoader(
@@ -349,6 +363,7 @@ val_loader = DataLoader(
     shuffle=False,
     num_workers=num_workers,
     pin_memory=True,
+    persistent_workers=True,
 )
 
 best_val_mae = float("inf")
@@ -445,6 +460,3 @@ with open("final_results.txt", "w") as f:
 
 with open("best_params.json", "w") as f:
     json.dump(study.best_params, f, indent=4)
-
-
-hdf5.close()
