@@ -34,11 +34,34 @@ logging.basicConfig(
 
 
 def objetivo(trial):
+    """
+    Optuna objective function.
 
+    For each trial:
+    1. Sample a set of hyperparameters.
+    2. Create dataloaders.
+    3. Build a model using sampled parameters.
+    4. Train for SEARCH_EPOCHS epochs.
+    5. Compute validation MAE in real millimeters.
+    6. Return the best validation MAE achieved.
+
+    Optuna will try many trials and keep the parameter
+    combination that minimizes validation MAE.
+    """
+
+    # Learning rate for AdamW optimizer.
+    # update =
+    #     learning_rate
+    #     × adjusted_gradient
+    # generally improves generalization
     lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
+    # Base number of convolution channels.
     channels = trial.suggest_categorical("channels", [16, 32, 64])
+    # Hidden layer size in regression head.
     hidden = trial.suggest_categorical("hidden", [128, 256, 512])
+    # Number of samples processed per gradient step.
     batch_size = trial.suggest_categorical("batch_size", [64, 128, 256])
+    # L2 regularization strength.
     weight_decay = trial.suggest_float(
         "weight_decay",
         1e-8,
@@ -73,8 +96,11 @@ def objetivo(trial):
         weight_decay=weight_decay,
     )
 
+    # - L2 for small errors
+    # - L1 for large errors
     criterion = nn.SmoothL1Loss(beta=0.5)
 
+    # Best validation score seen during this trial.
     best_val = float("inf")
 
     for epoch in range(SEARCH_EPOCHS):
@@ -88,6 +114,7 @@ def objetivo(trial):
 
             loss = criterion(preds, labels)
 
+            # Backpropagation
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -169,6 +196,19 @@ HDF5_PATH = "train-image.hdf5"
 
 
 # %%
+"""
+    Custom PyTorch dataset.
+
+    Responsibilities:
+    - Read image metadata from a dataframe.
+    - Load compressed image bytes from HDF5.
+    - Decode JPEG/PNG bytes into RGB images.
+    - Resize images.
+    - Normalize image pixels.
+    - Scale regression target using training-set statistics.
+    """
+
+
 class ISICDataset(Dataset):
     def __init__(self, df, hdf5_path, target_scaler, transform=None):
         self.df = df.reset_index(drop=True)
@@ -188,6 +228,7 @@ class ISICDataset(Dataset):
         return len(self.df)
 
     def __getitem__(self, idx):
+        # Open HDF5 file only once per worker process.
         if self.hdf5 is None:
             self.hdf5 = h5py.File(self.hdf5_path, "r")
 
@@ -228,6 +269,18 @@ class ISICDataset(Dataset):
 
 
 class ResidualBlock(nn.Module):
+    """
+    Basic ResNet block.
+
+    Structure:
+        Conv -> BN -> ReLU
+        Conv -> BN
+        Add shortcut
+        ReLU
+
+    Shortcut allows gradients to flow through deeper networks.
+    """
+
     def __init__(self, in_channels, out_channels):
         super().__init__()
 
@@ -255,6 +308,32 @@ class ResidualBlock(nn.Module):
 
 
 class SmallResNet(nn.Module):
+    """
+    Small ResNet for regression.
+
+    Pipeline:
+
+    Image
+      ↓
+    Stem Conv
+      ↓
+    Residual Block
+      ↓
+    MaxPool
+      ↓
+    Residual Block
+      ↓
+    MaxPool
+      ↓
+    Residual Block
+      ↓
+    Global Average Pool
+      ↓
+    Fully Connected Layers
+      ↓
+    Predicted lesion diameter
+    """
+
     def __init__(self, channels=32, hidden=256):
         super().__init__()
 
