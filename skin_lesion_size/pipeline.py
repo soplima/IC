@@ -68,7 +68,7 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
         train_ds,
         batch_size=batch_size,
         shuffle=True,
-        num_workers=config.num_workers,
+        num_workers=config.NUM_WORKERS,
         pin_memory=True,
     )
 
@@ -76,7 +76,7 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
         val_ds,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=config.num_workers,
+        num_workers=config.NUM_WORKERS,
         pin_memory=True,
     )
 
