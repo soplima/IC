@@ -83,7 +83,7 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
     model = SmallResNet(
         channels=channels,
         hidden=hidden,
-    ).to(config.device)
+    ).to(config.DEVICE)
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -102,8 +102,8 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
         model.train()
 
         for imgs, labels in train_loader:
-            imgs = imgs.to(config.device)
-            labels = labels.to(config.device).view(-1, 1)
+            imgs = imgs.to(config.DEVICE)
+            labels = labels.to(config.DEVICE).view(-1, 1)
 
             preds = model(imgs)
 
@@ -120,8 +120,8 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
 
         with torch.no_grad():
             for imgs, labels in val_loader:
-                imgs = imgs.to(config.device)
-                labels = labels.to(config.device).view(-1, 1)
+                imgs = imgs.to(config.DEVICE)
+                labels = labels.to(config.DEVICE).view(-1, 1)
 
                 preds = model(imgs)
 
