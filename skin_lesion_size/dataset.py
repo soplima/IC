@@ -1,0 +1,60 @@
+import cv2
+import h5py
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+import config
+
+"""
+    Custom PyTorch dataset.
+
+    Responsibilities:
+    - Read image metadata from a dataframe.
+    - Load compressed image bytes from HDF5.
+    - Decode JPEG/PNG bytes into RGB images.
+    - Resize images.
+    - Normalize image pixels.
+    - Scale regression target using training-set statistics.
+    """
+
+
+class ISICDataset(Dataset):
+    def __init__(self, df, target_scaler):
+        self.df = df.reset_index(drop=True)
+        self.hdf5_path = config.HDF5_PATH
+
+        self.target_mean = target_scaler.mean_[0]
+        self.target_scale = target_scaler.scale_[0]
+        self.hdf5 = None
+
+    def __del__(self):
+        if self.hdf5 is not None:
+            self.hdf5.close()
+
+    def __len__(self):
+        return len(self.df)
+
+    def __getitem__(self, idx):
+        if self.hdf5 is None:
+            self.hdf5 = h5py.File(self.hdf5_path, "r")
+
+        row = self.df.iloc[idx]
+        img_id = row["isic_id"]
+        img_bytes = self.hdf5[img_id][()]
+
+        # Decodificação da imagem
+        image = np.frombuffer(img_bytes, np.uint8)
+        image = cv2.imdecode(image, cv2.IMREAD_COLOR)
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        image = cv2.resize(image, config.IMG_SIZE)
+
+        # Normalização usando as constantes do config
+        image = torch.tensor(image, dtype=torch.float32).permute(2, 0, 1) / 255.0
+        image = (image - config.MEAN) / config.STD
+
+        # Target scaling
+        label_raw = row["clin_size_long_diam_mm"]
+        label_scaled = (label_raw - self.target_mean) / self.target_scale
+        label = torch.tensor(label_scaled, dtype=torch.float32)
+
+        return image, label
