@@ -1,203 +1,186 @@
-# Skin Lesion Size Regression with CNN
+# Skin Lesion Size Regression with CNN & Optuna
 
-A deep learning project for predicting lesion size (`clin_size_long_diam_mm`) from dermoscopic images using a convolutional neural network with residual connections built in PyTorch.
+A production-ready deep learning pipeline for predicting skin lesion diameter (`clin_size_long_diam_mm`) from dermoscopic images using a custom residual convolutional neural network built in PyTorch.
 
-The model is trained on ISIC skin lesion images stored in HDF5 format and performs regression to estimate lesion diameter in millimeters.
+The project combines a lightweight CNN architecture, patient-safe data splitting, and automated hyperparameter optimization via Optuna to estimate lesion size directly from ISIC images.
 
-## Project Overview
+---
 
-This project uses a custom lightweight Residual CNN architecture (`SmallResNet`) to predict lesion size from medical images.
+## Features
 
-Key characteristics:
+- Custom **Residual CNN (SmallResNet)** designed for regression tasks
+- Automated **hyperparameter optimization** using Optuna
+- **Patient-safe train/validation/test splits** using `GroupShuffleSplit`
+- **Target standardization** with automatic inverse transformation during evaluation
+- Early stopping based on validation MAE
+- Automatic checkpoint saving
+- GPU acceleration when available
+- Modular and maintainable codebase
 
-* Custom CNN with residual blocks
-* Regression task (predict lesion diameter in mm)
-* Group-based train/validation/test split using patient IDs
-* Balanced sampling between cancer and non-cancer patients
-* Target normalization using `StandardScaler`
-* Early stopping based on validation MAE
-* GPU acceleration with CUDA
-* Model checkpointing and metric logging
-
-## Dataset
-
-The project uses metadata and image files from the ISIC dataset.
-
-Expected files:
-
-```text
-train-image.hdf5
-test-image.hdf5
-train-metadata.csv
-test-metadata.csv
-sample_submission.csv
-```
-
-### Prediction Target
-
-The model predicts:
-
-```text
-clin_size_long_diam_mm
-```
-
-which corresponds to the lesion’s long diameter in millimeters.
+---
 
 ## Project Structure
 
 ```text
-one_feat_reg/
-│── cnn.py
-│── evaluate.py
-│── visualize_model.py
-│── check.py
+isic_project/
 │
-│── train-image.hdf5
-│── test-image.hdf5
-│── train-metadata.csv
-│── test-metadata.csv
-│── sample_submission.csv
+├── config.py                # Global constants, paths, hardware settings
+├── dataset.py               # ISICDataset with HDF5 image decoding
+├── models.py                # ResidualBlock and SmallResNet architectures
+├── pipeline.py              # Training & Optuna orchestration
 │
-│── best_model.pth
-│── best_metrics.csv
-│── metrics.csv
-│── training.log
-│── validation_curve.png
-│── residual_plot.png
+├── train-image.hdf5         # Image dataset (user provided)
+├── train-metadata.csv       # Metadata
+├── optuna.db                # Optuna study database
 │
-│── model_architecture/
-│── models/
+├── models/
+│   └── best_model.pth       # Best model checkpoint
 │
-│── requirements.txt
-│── venv/
+├── target_scaler.pkl        # Serialized StandardScaler
+├── best_params.json         # Best hyperparameters
+├── final_results.txt        # Final evaluation metrics
+└── training.log             # Training logs
 ```
+
+---
 
 ## Model Architecture
 
-The network uses a lightweight residual CNN:
-
-### Architecture
-
-* Initial convolution layer
-* 3 residual blocks
-* Max pooling downsampling
-* Adaptive average pooling
-* Fully connected regression head
-
-### Model Pipeline
+The network uses a lightweight residual CNN specifically designed to reduce overfitting while maintaining strong regression performance.
 
 ```text
-Input Image (139x139x3)
-        ↓
-Conv2D (32 channels)
-        ↓
-Residual Block
-        ↓
-MaxPool
-        ↓
-Residual Block
-        ↓
-MaxPool
-        ↓
-Residual Block
-        ↓
-AdaptiveAvgPool
-        ↓
-Fully Connected Layers
-        ↓
-Regression Output (1 value)
+Input Image (139×139×3)
+        │
+        ▼
+Stem Convolution
+        │
+        ▼
+Residual Block 1
+(Base Channels)
+        │
+     MaxPool
+        │
+        ▼
+Residual Block 2
+(Channels × 2)
+        │
+     MaxPool
+        │
+        ▼
+Residual Block 3
+(Channels × 4)
+        │
+        ▼
+AdaptiveAvgPool2D (1×1)
+        │
+        ▼
+Flatten
+        │
+        ▼
+Linear → ReLU → Linear
+        │
+        ▼
+Regression Output
 ```
 
-## Data Processing
+---
+
+## Data Processing Pipeline
+
+### Image Processing
 
 Images are:
 
-1. Loaded from HDF5 storage
-2. Decoded with OpenCV
-3. Resized to `139×139`
-4. Converted to tensors
-5. Normalized to `[0,1]`
+1. Loaded directly from compressed HDF5 byte streams
+2. Decoded using OpenCV
+3. Resized to **139 × 139**
+4. Scaled to **[0, 1]**
+5. Normalized using predefined ISIC channel statistics
 
-Target values are standardized using:
+### Target Processing
+
+The target variable:
 
 ```python
-StandardScaler()
+clin_size_long_diam_mm
 ```
 
-before training and transformed back into millimeters for evaluation.
+is standardized using `StandardScaler` fitted on the training partition only.
 
-## Training Strategy
+For validation and testing:
 
-### Data Split
+- Predictions are inverse-transformed
+- Metrics are reported in real millimeters
 
-The dataset is split using:
+This ensures stable optimization while preserving meaningful real-world evaluation.
+
+---
+
+## Patient-Safe Splitting
+
+To eliminate patient leakage, the pipeline uses:
 
 ```python
 GroupShuffleSplit
 ```
 
-to avoid patient data leakage.
+with patient identifiers as grouping variables.
 
-Split strategy:
+This guarantees that images from the same patient never appear in multiple dataset partitions.
 
-* 80% train/validation
-* 20% test
-* Validation split inside training set
+---
 
-Patients are grouped by:
+## Hyperparameter Optimization
 
-```text
-patient_id
-```
+Optuna performs an automated search before final model training.
 
-### Balancing
+### Search Space
 
-The training set is balanced by selecting an equal number of:
+| Parameter | Values |
+|------------|----------|
+| Learning Rate | `1e-5` → `1e-2` (log scale) |
+| Weight Decay | `1e-8` → `1e-2` (log scale) |
+| Base Channels | `[16, 32, 64]` |
+| Hidden Units | `[128, 256, 512]` |
+| Batch Size | `[64, 128, 256]` |
 
-* Cancer patients (`target == 1`)
-* Non-cancer patients (`target == 0`)
+### Pruning
 
-### Hyperparameters
-
-```python
-BATCH_SIZE = 64
-EPOCHS = 500
-LR = 1e-3
-patience = 50
-```
-
-### Loss Function
-
-The model optimizes:
+The optimization process uses:
 
 ```python
-nn.L1Loss()
+MedianPruner
 ```
 
-(MAE loss in normalized target space)
+to terminate poorly performing trials early and accelerate convergence.
 
-### Optimizer
+---
 
-```python
-Adam
-```
+## Training Workflow
 
-with learning rate:
+The complete pipeline performs:
 
-```text
-1e-3
-```
+1. Dataset loading
+2. Patient-safe train/validation/test splitting
+3. Target standardization
+4. Optuna hyperparameter optimization
+5. Final model training
+6. Early stopping
+7. Best-model checkpointing
+8. Test-set evaluation
+
+---
 
 ## Installation
 
-### 1. Clone repository
+### Clone the Repository
 
 ```bash
 git clone <your-repository-url>
-cd one_feat_reg
+cd isic_project
 ```
 
-### 2. Create virtual environment
+### Create a Virtual Environment
 
 Linux/macOS:
 
@@ -206,15 +189,19 @@ python -m venv venv
 source venv/bin/activate
 ```
 
-### 3. Install dependencies
+Windows:
+
+```bash
+venv\Scripts\activate
+```
+
+### Install Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Requirements
-
-Core dependencies:
+### Required Packages
 
 ```text
 torch
@@ -222,103 +209,89 @@ numpy
 pandas
 opencv-python
 h5py
-matplotlib
 scikit-learn
 tqdm
-graphviz
-torchview
+optuna
+joblib
 ```
 
-## Running the Project
+---
 
-### Train the model
+## Running the Pipeline
+
+Run the complete workflow:
 
 ```bash
-python cnn.py
+python pipeline.py
 ```
 
-Training will:
+This will automatically:
 
-* Save model checkpoints
-* Save best model
-* Generate training logs
-* Save learning curves
-* Compute validation metrics
+- Split the dataset
+- Optimize hyperparameters
+- Train the final model
+- Save checkpoints
+- Evaluate on the test set
+- Generate all output artifacts
 
-### Evaluate model
+---
 
-```bash
-python evaluate.py
-```
+## Generated Artifacts
 
-### Visualize architecture
+| File | Description |
+|--------|-------------|
+| `target_scaler.pkl` | Fitted scaler used for target normalization |
+| `best_params.json` | Best hyperparameters found by Optuna |
+| `models/best_model.pth` | Best model weights |
+| `optuna.db` | Full Optuna study history |
+| `training.log` | Training and optimization logs |
+| `final_results.txt` | Final evaluation metrics |
 
-```bash
-python visualize_model.py
-```
-
-## Outputs
-
-Generated artifacts:
-
-| File                   | Description                     |
-| ---------------------- | ------------------------------- |
-| `best_model.pth`       | Best trained model              |
-| `metrics.csv`          | Training/validation MAE history |
-| `best_metrics.csv`     | Best epoch metrics              |
-| `training.log`         | Training logs                   |
-| `validation_curve.png` | Learning curve                  |
-| `residual_plot.png`    | Residual analysis               |
+---
 
 ## Evaluation Metric
 
-Performance is measured using:
+Model performance is measured using **Mean Absolute Error (MAE)** in millimeters:
+
+```math
+MAE = \frac{1}{n}\sum_{i=1}^{n}|y_i - \hat{y}_i|
+```
+
+where:
+
+- `yᵢ` = true lesion size
+- `ŷᵢ` = predicted lesion size
+
+Lower values indicate better predictive performance.
+
+---
+
+## Example Results
 
 ```text
-MAE (Mean Absolute Error)
+Best Optuna MAE: 1.8412
+
+Best Parameters:
+{
+  "lr": 0.00034,
+  "channels": 32,
+  "hidden": 256,
+  "batch_size": 128,
+  "weight_decay": 1e-05
+}
+
+Test MAE: 1.9204 mm
 ```
 
-reported in:
+---
 
-```text
-millimeters (mm)
-```
+## Reproducibility
 
-instead of normalized values.
+To ensure reproducibility, the pipeline automatically saves:
 
-Example output:
+- Hyperparameter configurations
+- Model checkpoints
+- Training logs
+- Target scaling parameters
 
-```text
-FINAL RESULTS (IN MM)
-Best Epoch: 32
-Best Val MAE: 1.84
-Test MAE: 1.92
-```
-
-## GPU Support
-
-The project automatically detects CUDA availability.
-
-Example:
-
-```python
-torch.cuda.is_available()
-```
-
-If available, training runs on GPU.
-
-## Future Improvements
-
-Possible extensions:
-
-* Data augmentation
-* Transfer learning (EfficientNet / ResNet)
-* Mixed precision training (AMP)
-* Learning rate scheduling
-* K-fold cross validation
-* Deeper residual architecture
-* Multi-feature prediction
-
-## License
-
-This project is intended for academic and research purposes.
+This enables exact experiment replication and deployment-ready inference.
