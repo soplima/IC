@@ -264,6 +264,29 @@ where:
 
 Lower values indicate better predictive performance.
 
+
+### Baseline Comparison (MAE)
+
+We compare the model against a constant predictor baseline (median of the training target), which is optimal for MAE.
+
+- **Baseline MAE (median predictor):** 1.075 mm
+
+| CNN Test MAE | Interpretation |
+|--------------|----------------|
+| > 1.075 mm   | Worse than always predicting the median |
+| ≈ 1.075 mm   | No useful information extracted from images |
+| 1.00 mm      | Small improvement (~7%) |
+| 0.95 mm      | Noticeable improvement (~12%) |
+| 0.90 mm      | Strong improvement (~16%) |
+| 0.80 mm      | Very strong improvement (~26%) |
+
+### How to interpret results
+
+- Values close to the baseline indicate that image information is not significantly contributing to prediction.
+- Improvements below ~10% are generally considered marginal for this task.
+- Improvements above ~15–20% suggest the model is effectively learning meaningful visual patterns related to lesion size.
+
+
 ---
 
 ## Example Results
