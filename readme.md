@@ -265,28 +265,43 @@ where:
 Lower values indicate better predictive performance.
 
 
-### Baseline Comparison (MAE)
+## Baseline Definition (Important)
 
-We compare the model against a constant predictor baseline (median of the training target), which is optimal for MAE.
+To properly evaluate whether the model learns useful information from images, we compare it against a constant prediction baseline.
 
-- **Baseline MAE (median predictor):** 1.075 mm
+The baseline used here is the median of the training target values:
+
+> A model that ignores the image entirely and always predicts the same value (the median lesion size from the training set).
+
+This is a strong and standard baseline for MAE because:
+
+- For MAE, the median minimizes the expected absolute error  
+- It represents the best possible constant prediction without using input features  
+- Any improvement over this baseline indicates that the model is extracting information from the images  
+
+- **Baseline value (median predictor):** 1.075 mm  
+
+---
+
+## Baseline Comparison (MAE)
 
 | CNN Test MAE | Interpretation |
 |--------------|----------------|
-| > 1.075 mm   | Worse than always predicting the median |
-| ≈ 1.075 mm   | No useful information extracted from images |
+| > 1.075 mm   | Worse than a model that ignores images and always predicts the median |
+| ≈ 1.075 mm   | No meaningful information extracted from images |
 | 1.00 mm      | Small improvement (~7%) |
 | 0.95 mm      | Noticeable improvement (~12%) |
 | 0.90 mm      | Strong improvement (~16%) |
 | 0.80 mm      | Very strong improvement (~26%) |
 
-### How to interpret results
+---
 
-- Values close to the baseline indicate that image information is not significantly contributing to prediction.
-- Improvements below ~10% are generally considered marginal for this task.
-- Improvements above ~15–20% suggest the model is effectively learning meaningful visual patterns related to lesion size.
+## How to interpret results
 
 
+- Results close to the baseline indicate that image features provide limited additional information for this task.  
+- Improvements below ~10% are typically marginal.  
+- Improvements above ~15–20% suggest the model is learning meaningful visual structure related to lesion size.
 ---
 
 ## Example Results
