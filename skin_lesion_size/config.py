@@ -23,7 +23,7 @@ STD = torch.tensor([0.14249375, 0.13443020, 0.12528705], dtype=torch.float32).vi
 
 # Parametros Globais de treino
 BATCH_SIZE = 256
-SEARCH_EPOCHS = 15
+SEARCH_EPOCHS = 3
 PATIENCE = 20
 EPOCHS = 500
 
