@@ -52,11 +52,11 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
     # generally improves generalization
     lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
     # Base number of convolution channels.
-    channels = trial.suggest_categorical("channels", [16, 32])
+    channels = trial.suggest_categorical("channels", [16, 32, 64, 128])
     # Hidden layer size in regression head.
-    hidden = trial.suggest_categorical("hidden", [128, 256])
+    hidden = trial.suggest_categorical("hidden", [128, 256, 512])
     # Number of samples processed per gradient step.
-    batch_size = trial.suggest_categorical("batch_size", [64, 128])
+    batch_size = trial.suggest_categorical("batch_size", [32, 64, 128, 256])
     # L2 regularization strength.
     weight_decay = trial.suggest_float(
         "weight_decay",
@@ -197,6 +197,8 @@ def main():
         lambda trial: objetivo(trial, train_ds, val_ds, target_scaler),
         n_trials=30,
         show_progress_bar=True,
+        catch=(torch.cuda.OutOfMemoryError, RuntimeError),
+        gc_after_trial=True,
     )
 
     best = study.best_params
