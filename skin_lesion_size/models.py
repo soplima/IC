@@ -107,3 +107,20 @@ class SmallResNet(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(hidden, 1),
         )
+
+    def forward(self, x):
+        x = self.stem(x)
+
+        x = self.layer1(x)
+        x = self.down1(x)
+
+        x = self.layer2(x)
+        x = self.down2(x)
+
+        x = self.layer3(x)
+
+        x = self.pool(x)
+
+        x = self.head(x)
+
+        return x
