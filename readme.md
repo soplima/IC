@@ -9,7 +9,7 @@ The project combines a lightweight CNN architecture, patient-safe data splitting
 ## Features
 
 - Custom **Residual CNN (SmallResNet)** designed for regression tasks
-- Automated **hyperparameter optimization** using Optuna
+- Automated **hyperparameter optimization** using Optuna, decoupled from final training
 - **Patient-safe train/validation/test splits** using `GroupShuffleSplit`
 - **Target standardization** with automatic inverse transformation during evaluation
 - Early stopping based on validation MAE
@@ -25,21 +25,22 @@ The project combines a lightweight CNN architecture, patient-safe data splitting
 isic_project/
 │
 ├── config.py                # Global constants, paths, hardware settings
-├── dataset.py               # ISICDataset with HDF5 image decoding
-├── models.py                # ResidualBlock and SmallResNet architectures
-├── pipeline.py              # Training & Optuna orchestration
+├── dataset.py                # ISICDataset with HDF5 image decoding
+├── models.py                 # ResidualBlock and SmallResNet architectures
+├── search.py                  # Optuna hyperparameter search (standalone, resumable)
+├── train_best.py              # Final training using best params found by Optuna
 │
-├── train-image.hdf5         # Image dataset (user provided)
-├── train-metadata.csv       # Metadata
-├── optuna.db                # Optuna study database
+├── train-image.hdf5          # Image dataset (user provided)
+├── train-metadata.csv        # Metadata
+├── optuna.db                  # Optuna study database (persisted, resumable)
 │
 ├── models/
-│   └── best_model.pth       # Best model checkpoint
+│   └── best_model.pth         # Best model checkpoint
 │
-├── target_scaler.pkl        # Serialized StandardScaler
-├── best_params.json         # Best hyperparameters
-├── final_results.txt        # Final evaluation metrics
-└── training.log             # Training logs
+├── target_scaler.pkl          # Serialized StandardScaler
+├── best_params.json           # Best hyperparameters
+├── final_results.txt          # Final evaluation metrics
+└── training.log                # Training logs
 ```
 
 ---
@@ -128,11 +129,18 @@ with patient identifiers as grouping variables.
 
 This guarantees that images from the same patient never appear in multiple dataset partitions.
 
+The same `random_state=42` split logic is used in both `search.py` and `train_best.py`, so the train/validation/test partitions are identical across both scripts even though they run independently.
+
 ---
 
 ## Hyperparameter Optimization
 
-Optuna performs an automated search before final model training.
+**Hyperparameter search now runs as a fully independent, long-lived process (`search.py`), decoupled from final model training (`train_best.py`).** This means:
+
+- The search does **not** need to "finish" before you can train a final model. `train_best.py` simply reads whatever the best trial is *so far* from the Optuna study.
+- The study is persisted to `optuna.db` (SQLite), so the search can be stopped (`Ctrl+C`) and resumed at any time without losing progress — `load_if_exists=True` picks up exactly where it left off.
+- You can leave `search.py` running in the background (e.g. in `tmux`/`screen`, or as a background job) for as long as you want — hours, days, or indefinitely — while periodically running `train_best.py` to train and evaluate a final model on the best parameters found up to that point.
+- `search.py` runs with a very high `n_trials` (effectively unbounded) precisely so that it is *not* meant to run to completion. Treat it as an always-on search you stop manually whenever you're satisfied with the results.
 
 ### Search Space
 
@@ -140,9 +148,9 @@ Optuna performs an automated search before final model training.
 |------------|----------|
 | Learning Rate | `1e-5` → `1e-2` (log scale) |
 | Weight Decay | `1e-8` → `1e-2` (log scale) |
-| Base Channels | `[16, 32, 64]` |
+| Base Channels | `[16, 32, 64, 128]` |
 | Hidden Units | `[128, 256, 512]` |
-| Batch Size | `[64, 128, 256]` |
+| Batch Size | `[32, 64, 128, 256]` |
 
 ### Pruning
 
@@ -156,18 +164,35 @@ to terminate poorly performing trials early and accelerate convergence.
 
 ---
 
-## Training Workflow
+## Workflow
 
-The complete pipeline performs:
+The workflow is now split into two independent stages instead of a single monolithic pipeline:
+
+### 1. Hyperparameter Search (`search.py`)
+
+Runs continuously, exploring the search space and logging every trial to `optuna.db`:
 
 1. Dataset loading
-2. Patient-safe train/validation/test splitting
-3. Target standardization
-4. Optuna hyperparameter optimization
-5. Final model training
-6. Early stopping
-7. Best-model checkpointing
-8. Test-set evaluation
+2. Patient-safe train/validation split
+3. Target standardization (scaler saved to `target_scaler.pkl`)
+4. Optuna hyperparameter search with pruning
+5. Continuous logging of trial results to `training.log` and `optuna.db`
+
+This process can be safely interrupted and resumed at any point — it is designed to run "freely" in the background rather than block on a fixed number of trials.
+
+### 2. Final Training (`train_best.py`)
+
+Can be run at any time, independently of whether the search is still running:
+
+1. Loads the current best parameters from the Optuna study (`optuna.db`)
+2. Rebuilds the same patient-safe train/validation/test split
+3. Trains the final model using those parameters
+4. Applies early stopping based on validation MAE
+5. Saves the best checkpoint (`models/best_model.pth`)
+6. Evaluates on the held-out test set
+7. Writes final metrics to `final_results.txt` and `best_params.json`
+
+You can re-run `train_best.py` as many times as you like as the search improves in the background, each time picking up the latest best parameters.
 
 ---
 
@@ -219,33 +244,55 @@ joblib
 
 ## Running the Pipeline
 
-Run the complete workflow:
+The search and final training steps are run separately and independently.
+
+### Step 1 — Start (or resume) the hyperparameter search
 
 ```bash
-python pipeline.py
+python search.py
+```
+
+- Runs indefinitely by design (very large `n_trials`).
+- Safe to stop anytime with `Ctrl+C` — progress is saved to `optuna.db`.
+- Safe to run in the background, e.g.:
+
+```bash
+nohup python search.py > search.out 2>&1 &
+```
+
+or inside `tmux`/`screen` for long-running sessions.
+
+### Step 2 — Train the final model with the current best parameters
+
+Whenever you want a final model (the search can still be running or already stopped):
+
+```bash
+python train_best.py
 ```
 
 This will automatically:
 
-- Split the dataset
-- Optimize hyperparameters
-- Train the final model
+- Load the best parameters found so far by `search.py`
+- Split the dataset (same patient-safe split)
+- Train the final model with early stopping
 - Save checkpoints
 - Evaluate on the test set
 - Generate all output artifacts
+
+You can repeat Step 2 as often as you like as `search.py` keeps finding better parameters in the background.
 
 ---
 
 ## Generated Artifacts
 
-| File | Description |
-|--------|-------------|
-| `target_scaler.pkl` | Fitted scaler used for target normalization |
-| `best_params.json` | Best hyperparameters found by Optuna |
-| `models/best_model.pth` | Best model weights |
-| `optuna.db` | Full Optuna study history |
-| `training.log` | Training and optimization logs |
-| `final_results.txt` | Final evaluation metrics |
+| File | Description | Produced by |
+|--------|-------------|-------------|
+| `target_scaler.pkl` | Fitted scaler used for target normalization | `search.py` |
+| `optuna.db` | Full, resumable Optuna study history | `search.py` |
+| `training.log` | Training and optimization logs | `search.py` / `train_best.py` |
+| `best_params.json` | Best hyperparameters found by Optuna so far | `train_best.py` |
+| `models/best_model.pth` | Best model weights from final training | `train_best.py` |
+| `final_results.txt` | Final evaluation metrics | `train_best.py` |
 
 ---
 
@@ -264,7 +311,6 @@ where:
 
 Lower values indicate better predictive performance.
 
-
 ## Baseline Definition (Important)
 
 To properly evaluate whether the model learns useful information from images, we compare it against a constant prediction baseline.
@@ -275,11 +321,11 @@ The baseline used here is the median of the training target values:
 
 This is a strong and standard baseline for MAE because:
 
-- For MAE, the median minimizes the expected absolute error  
-- It represents the best possible constant prediction without using input features  
-- Any improvement over this baseline indicates that the model is extracting information from the images  
+- For MAE, the median minimizes the expected absolute error
+- It represents the best possible constant prediction without using input features
+- Any improvement over this baseline indicates that the model is extracting information from the images
 
-- **Baseline value (median predictor):** 1.075 mm  
+- **Baseline value (median predictor):** 1.075 mm
 
 ---
 
@@ -298,10 +344,10 @@ This is a strong and standard baseline for MAE because:
 
 ## How to interpret results
 
-
-- Results close to the baseline indicate that image features provide limited additional information for this task.  
-- Improvements below ~10% are typically marginal.  
+- Results close to the baseline indicate that image features provide limited additional information for this task.
+- Improvements below ~10% are typically marginal.
 - Improvements above ~15–20% suggest the model is learning meaningful visual structure related to lesion size.
+
 ---
 
 ## Example Results
@@ -331,5 +377,6 @@ To ensure reproducibility, the pipeline automatically saves:
 - Model checkpoints
 - Training logs
 - Target scaling parameters
+- The full, resumable Optuna study (`optuna.db`)
 
-This enables exact experiment replication and deployment-ready inference.
+This enables exact experiment replication and deployment-ready inference, even across interrupted and resumed search sessions.
