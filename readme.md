@@ -9,7 +9,7 @@ The project combines a lightweight CNN architecture, patient-safe data splitting
 ## Features
 
 - Custom **Residual CNN (SmallResNet)** designed for regression tasks
-- Automated **hyperparameter optimization** using Optuna, decoupled from final training
+- Automated **hyperparameter optimization** using Optuna, including learning rate, weight decay, dropout, and activation selection
 - **Patient-safe train/validation/test splits** using `GroupShuffleSplit`
 - **Target standardization** with automatic inverse transformation during evaluation
 - Early stopping based on validation MAE
@@ -145,13 +145,19 @@ The same `random_state=42` split logic is used in both `search.py` and `train_be
 
 ### Search Space
 
+The Optuna search space was refined based on previous experiments to focus on the most promising model configuration and reduce unnecessary exploration.
+
 | Parameter | Values |
 |------------|----------|
-| Learning Rate | `1e-5` → `1e-2` (log scale) |
-| Weight Decay | `1e-8` → `1e-2` (log scale) |
-| Base Channels | `[16, 32, 64, 128]` |
-| Hidden Units | `[128, 256, 512]` |
-| Batch Size | `[32, 64, 128, 256]` |
+| Learning Rate | `1e-4` → `8e-4` (log scale) |
+| Weight Decay | `5e-4` → `5e-3` (log scale) |
+| Base Channels | `[32]` |
+| Hidden Units | `[256]` |
+| Dropout | `0.0` → `0.4` |
+| Activation Function | `relu`, `gelu`, `silu` |
+| Batch Size | `[64]` |
+
+The search now focuses on optimizing regularization and activation behavior while keeping the best-performing architecture fixed.
 
 ### Pruning
 
