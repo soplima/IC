@@ -198,7 +198,10 @@ def main():
         storage="sqlite:///optuna.db",
         load_if_exists=True,
         direction="minimize",
-        pruner=optuna.pruners.MedianPruner(),
+        pruner=optuna.pruners.MedianPruner(
+            n_startup_trials=20,
+            n_warmup_steps=5,
+        ),
     )
 
     log("Iniciando busca de hiperparâmetros...")
