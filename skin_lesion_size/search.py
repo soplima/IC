@@ -46,14 +46,20 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
     criterion = None
 
     try:
-        lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
-        channels = trial.suggest_categorical("channels", [16, 32, 64])
-        hidden = trial.suggest_categorical("hidden", [128, 256])
-        batch_size = trial.suggest_categorical("batch_size", [32, 64])
+        lr = trial.suggest_float("lr", 1e-4, 8e-4, log=True)
+        channels = trial.suggest_categorical("channels", [32])
+        hidden = trial.suggest_categorical("hidden", [256])
+        dropout = trial.suggest_float(
+            "dropout",
+            0.0,
+            0.4,
+        )
+        activation = trial.suggest_categorical("activation", ["relu", "gelu", "silu"])
+        batch_size = trial.suggest_categorical("batch_size", [64])
         weight_decay = trial.suggest_float(
             "weight_decay",
-            1e-8,
-            1e-2,
+            5e-4,
+            5e-3,
             log=True,
         )
 
