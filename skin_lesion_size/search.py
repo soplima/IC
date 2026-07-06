@@ -82,6 +82,8 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
         model = SmallResNet(
             channels=channels,
             hidden=hidden,
+            activation=activation,
+            dropout=dropout,
         ).to(config.DEVICE)
 
         optimizer = torch.optim.AdamW(
