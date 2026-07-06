@@ -99,7 +99,7 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
         for epoch in range(config.SEARCH_EPOCHS):
             model.train()
 
-            for imgs, labels in train_loader:
+            for imgs, labels, _ in train_loader:
                 imgs = imgs.to(config.DEVICE, non_blocking=True)
                 labels = labels.to(config.DEVICE, non_blocking=True).view(-1, 1)
 
@@ -116,7 +116,7 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
             val_maes = []
 
             with torch.no_grad():
-                for imgs, labels in val_loader:
+                for imgs, labels, _ in val_loader:
                     imgs = imgs.to(config.DEVICE, non_blocking=True)
                     labels = labels.to(config.DEVICE, non_blocking=True).view(-1, 1)
 
