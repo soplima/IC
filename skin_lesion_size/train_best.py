@@ -104,6 +104,8 @@ def main():
     model = SmallResNet(
         channels=best["channels"],
         hidden=best["hidden"],
+        activation=best["activation"],
+        dropout=best["dropout"],
     ).to(config.DEVICE)
 
     optimizer = torch.optim.AdamW(
