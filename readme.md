@@ -22,25 +22,26 @@ The project combines a lightweight CNN architecture, patient-safe data splitting
 ## Project Structure
 
 ```text
-isic_project/
+one_feat_reg/
 │
-├── config.py                # Global constants, paths, hardware settings
-├── dataset.py                # ISICDataset with HDF5 image decoding
-├── models.py                 # ResidualBlock and SmallResNet architectures
-├── search.py                  # Optuna hyperparameter search (standalone, resumable)
-├── train_best.py              # Final training using best params found by Optuna
+├── skin_lesion_size/          # Model code: search & training scripts
+│   ├── config.py               # Global constants, paths, hardware settings
+│   ├── dataset.py               # ISICDataset with HDF5 image decoding
+│   ├── models.py                # ResidualBlock and SmallResNet architectures
+│   ├── search.py                 # Optuna hyperparameter search (standalone, resumable)
+│   └── train_best.py             # Final training using best params found by Optuna
 │
-├── train-image.hdf5          # Image dataset (user provided)
-├── train-metadata.csv        # Metadata
-├── optuna.db                  # Optuna study database (persisted, resumable)
+├── train-image.hdf5           # Image dataset 
+├── train-metadata.csv         # Metadata
+├── optuna.db                   # Optuna study database (persisted, resumable)
 │
 ├── models/
-│   └── best_model.pth         # Best model checkpoint
+│   └── best_model.pth          # Best model checkpoint
 │
-├── target_scaler.pkl          # Serialized StandardScaler
-├── best_params.json           # Best hyperparameters
-├── final_results.txt          # Final evaluation metrics
-└── training.log                # Training logs
+├── target_scaler.pkl           # Serialized StandardScaler
+├── best_params.json            # Best hyperparameters
+├── final_results.txt           # Final evaluation metrics
+└── training.log                 # Training logs
 ```
 
 ---
