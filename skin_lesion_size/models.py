@@ -69,7 +69,13 @@ class SmallResNet(nn.Module):
     Predicted lesion diameter
     """
 
-    def __init__(self, channels=32, hidden=256):
+    def __init__(
+        self,
+        channels=32,
+        hidden=256,
+        activation="relu",
+        dropout=0.0,
+    ):
         super().__init__()
 
         self.stem = nn.Sequential(
@@ -87,25 +93,17 @@ class SmallResNet(nn.Module):
 
         self.pool = nn.AdaptiveAvgPool2d(1)
 
+        if activation == "relu":
+            act = nn.ReLU()
+        elif activation == "gelu":
+            act = nn.GELU()
+        else:
+            act = nn.SiLU()
+
         self.head = nn.Sequential(
             nn.Flatten(),
             nn.Linear(channels * 4, hidden),
-            nn.ReLU(),
+            act,
+            nn.Dropout(dropout),
             nn.Linear(hidden, 1),
         )
-
-    def forward(self, x):
-        x = self.stem(x)
-
-        x = self.layer1(x)
-        x = self.down1(x)
-
-        x = self.layer2(x)
-        x = self.down2(x)
-
-        x = self.layer3(x)
-
-        x = self.pool(x)
-        x = self.head(x)
-
-        return x
