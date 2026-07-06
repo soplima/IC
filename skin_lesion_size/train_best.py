@@ -1,7 +1,6 @@
 import os
 import json
 import logging
-
 import joblib
 import numpy as np
 import optuna
@@ -12,7 +11,10 @@ from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+import matplotlib
 
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import config
 from dataset import ISICDataset
 from models import SmallResNet
@@ -22,6 +24,9 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
+
+RESULTS_DIR = "results"
+os.makedirs(RESULTS_DIR, exist_ok=True)
 
 
 def log(msg):
@@ -118,11 +123,15 @@ def main():
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
+    train_losses = []
+    val_maes_history = []
 
     log("Iniciando treinamento final...")
 
     for epoch in range(config.EPOCHS):
         model.train()
+
+        epoch_train_losses = []
 
         train_bar = tqdm(
             train_loader,
@@ -130,7 +139,7 @@ def main():
             leave=False,
         )
 
-        for imgs, labels in train_bar:
+        for imgs, labels, _ in train_bar:
             imgs = imgs.to(config.DEVICE)
             labels = labels.to(config.DEVICE).view(-1, 1)
 
@@ -141,15 +150,18 @@ def main():
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+            epoch_train_losses.append(loss.item())
 
             train_bar.set_postfix(loss=f"{loss.item():.4f}")
+
+        train_losses.append(np.mean(epoch_train_losses))
 
         model.eval()
 
         val_maes = []
 
         with torch.no_grad():
-            for imgs, labels in val_loader:
+            for imgs, labels, _ in val_loader:
                 imgs = imgs.to(config.DEVICE)
                 labels = labels.to(config.DEVICE).view(-1, 1)
 
@@ -164,6 +176,7 @@ def main():
                 val_maes.append(mae)
 
         val_mae = np.mean(val_maes)
+        val_maes_history.append(val_mae)
 
         log(f"Epoch {epoch + 1}: Validation MAE = {val_mae:.4f} mm")
 
@@ -189,7 +202,7 @@ def main():
 
     test_loader = DataLoader(
         test_ds,
-        batch_size=config.BATCH_SIZE,
+        batch_size=best["batch_size"],
         shuffle=False,
         num_workers=config.NUM_WORKERS,
         pin_memory=True,
@@ -207,18 +220,24 @@ def main():
 
     model.eval()
 
+    test_preds = []
+    test_labels = []
+    test_ids = []
     test_maes = []
 
     with torch.no_grad():
-        for imgs, labels in test_loader:
+        for imgs, labels, ids in test_loader:
             imgs = imgs.to(config.DEVICE)
             labels = labels.to(config.DEVICE).view(-1, 1)
+            test_ids.extend(ids)
 
             preds = model(imgs)
 
             preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
 
             labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            test_preds.extend(preds_real.flatten())
+            test_labels.extend(labels_real.flatten())
 
             mae = np.mean(np.abs(preds_real - labels_real))
 
@@ -226,16 +245,156 @@ def main():
 
     test_mae = np.mean(test_maes)
 
+    # -------------------------------------------------------
+    # Learning Curve
+    # -------------------------------------------------------
+
+    plt.figure(figsize=(8, 5))
+
+    plt.plot(
+        range(1, len(train_losses) + 1),
+        train_losses,
+        label="Train Loss",
+    )
+
+    plt.plot(
+        range(1, len(val_maes_history) + 1),
+        val_maes_history,
+        label="Validation MAE",
+    )
+
+    plt.xlabel("Epoch")
+    plt.ylabel("Error")
+    plt.title("Learning Curve")
+    plt.legend()
+
+    plt.savefig(
+        os.path.join(
+            RESULTS_DIR,
+            "learning_curve.png",
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
+
+    plt.close()
+
+    # -------------------------------------------------------
+    # Prediction Histogram
+    # -------------------------------------------------------
+
+    plt.figure(figsize=(8, 5))
+
+    plt.hist(
+        test_labels,
+        bins=30,
+        alpha=0.5,
+        label="Real",
+    )
+
+    plt.hist(
+        test_preds,
+        bins=30,
+        alpha=0.5,
+        label="Predicted",
+    )
+
+    plt.xlabel("Lesion diameter (mm)")
+    plt.ylabel("Frequency")
+    plt.title("Prediction Distribution")
+
+    plt.legend()
+
+    plt.savefig(
+        os.path.join(
+            RESULTS_DIR,
+            "prediction_histogram.png",
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
+
+    plt.close()
+
     log(f"Test MAE Final = {test_mae:.4f} mm")
 
-    with open("final_results.txt", "w") as f:
+    with open(os.path.join(RESULTS_DIR, "final_results.txt"), "w") as f:
         f.write(f"Best Optuna MAE: {study.best_value}\n")
         f.write(f"Best Params: {study.best_params}\n")
         f.write(f"Validation MAE: {best_val_mae:.4f}\n")
         f.write(f"Test MAE: {test_mae:.4f}\n")
 
-    with open("best_params.json", "w") as f:
+    with open(os.path.join(RESULTS_DIR, "best_params.json"), "w") as f:
         json.dump(study.best_params, f, indent=4)
+
+    # Criar tabela de resultados
+    results_df = pd.DataFrame(
+        {
+            "isic_id": test_ids,
+            "real": test_labels,
+            "predicted": test_preds,
+        }
+    )
+
+    results_df["error"] = abs(results_df["predicted"] - results_df["real"])
+
+    results_df["signed_error"] = results_df["predicted"] - results_df["real"]
+
+    # 10 melhores previsões (menor erro)
+    results_df.sort_values("error").head(10).to_csv(
+        os.path.join(
+            RESULTS_DIR,
+            "best_10_predictions.csv",
+        ),
+        index=False,
+    )
+
+    # 10 piores previsões (maior erro)
+    results_df.sort_values(
+        "error",
+        ascending=False,
+    ).head(10).to_csv(
+        os.path.join(
+            RESULTS_DIR,
+            "worst_10_predictions.csv",
+        ),
+        index=False,
+    )
+
+    # Modelo chutou grande, era pequena
+    predicted_large_real_small = (
+        results_df[results_df["signed_error"] > 0]
+        .sort_values(
+            "signed_error",
+            ascending=False,
+        )
+        .head(5)
+    )
+
+    predicted_large_real_small.to_csv(
+        os.path.join(
+            RESULTS_DIR,
+            "predicted_large_real_small.csv",
+        ),
+        index=False,
+    )
+
+    # Modelo chutou pequena, era grande
+    predicted_small_real_large = (
+        results_df[results_df["signed_error"] < 0]
+        .sort_values(
+            "signed_error",
+        )
+        .head(5)
+    )
+
+    predicted_small_real_large.to_csv(
+        os.path.join(
+            RESULTS_DIR,
+            "predicted_small_real_large.csv",
+        ),
+        index=False,
+    )
 
 
 if __name__ == "__main__":
