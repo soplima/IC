@@ -57,4 +57,4 @@ class ISICDataset(Dataset):
         label_scaled = (label_raw - self.target_mean) / self.target_scale
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
-        return image, label
+        return image, label, img_id
