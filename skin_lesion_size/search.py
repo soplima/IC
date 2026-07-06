@@ -47,9 +47,9 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
 
     try:
         lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
-        channels = trial.suggest_categorical("channels", [16, 32, 64, 128])
-        hidden = trial.suggest_categorical("hidden", [128, 256, 512])
-        batch_size = trial.suggest_categorical("batch_size", [32, 64, 128])
+        channels = trial.suggest_categorical("channels", [16, 32, 64])
+        hidden = trial.suggest_categorical("hidden", [128, 256])
+        batch_size = trial.suggest_categorical("batch_size", [32, 64])
         weight_decay = trial.suggest_float(
             "weight_decay",
             1e-8,
