@@ -39,96 +39,111 @@ def objetivo(trial, train_ds, val_ds, target_scaler):
     4. Return the best validation MAE.
     """
 
-    lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
-    channels = trial.suggest_categorical("channels", [16, 32, 64, 128])
-    hidden = trial.suggest_categorical("hidden", [128, 256, 512])
-    batch_size = trial.suggest_categorical("batch_size", [32, 64, 128, 256])
-    weight_decay = trial.suggest_float(
-        "weight_decay",
-        1e-8,
-        1e-2,
-        log=True,
-    )
+    train_loader = None
+    val_loader = None
+    model = None
+    optimizer = None
+    criterion = None
 
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=config.NUM_WORKERS,
-        pin_memory=True,
-    )
+    try:
+        lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
+        channels = trial.suggest_categorical("channels", [16, 32, 64, 128])
+        hidden = trial.suggest_categorical("hidden", [128, 256, 512])
+        batch_size = trial.suggest_categorical("batch_size", [32, 64, 128])
+        weight_decay = trial.suggest_float(
+            "weight_decay",
+            1e-8,
+            1e-2,
+            log=True,
+        )
 
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=config.NUM_WORKERS,
-        pin_memory=True,
-    )
+        train_loader = DataLoader(
+            train_ds,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=config.NUM_WORKERS,
+            pin_memory=True,
+        )
 
-    model = SmallResNet(
-        channels=channels,
-        hidden=hidden,
-    ).to(config.DEVICE)
+        val_loader = DataLoader(
+            val_ds,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=config.NUM_WORKERS,
+            pin_memory=True,
+        )
 
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=lr,
-        weight_decay=weight_decay,
-    )
+        model = SmallResNet(
+            channels=channels,
+            hidden=hidden,
+        ).to(config.DEVICE)
 
-    criterion = nn.SmoothL1Loss(beta=0.5)
+        optimizer = torch.optim.AdamW(
+            model.parameters(),
+            lr=lr,
+            weight_decay=weight_decay,
+        )
 
-    best_val = float("inf")
+        criterion = nn.SmoothL1Loss(beta=0.5)
 
-    for epoch in range(config.SEARCH_EPOCHS):
-        model.train()
+        best_val = float("inf")
 
-        for imgs, labels in train_loader:
-            imgs = imgs.to(config.DEVICE)
-            labels = labels.to(config.DEVICE).view(-1, 1)
+        for epoch in range(config.SEARCH_EPOCHS):
+            model.train()
 
-            preds = model(imgs)
+            for imgs, labels in train_loader:
+                imgs = imgs.to(config.DEVICE, non_blocking=True)
+                labels = labels.to(config.DEVICE, non_blocking=True).view(-1, 1)
 
-            loss = criterion(preds, labels)
-
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-        model.eval()
-
-        val_maes = []
-
-        with torch.no_grad():
-            for imgs, labels in val_loader:
-                imgs = imgs.to(config.DEVICE)
-                labels = labels.to(config.DEVICE).view(-1, 1)
+                optimizer.zero_grad(set_to_none=True)
 
                 preds = model(imgs)
+                loss = criterion(preds, labels)
 
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                loss.backward()
+                optimizer.step()
 
-                mae = np.mean(np.abs(preds_real - labels_real))
-                val_maes.append(mae)
+            model.eval()
 
-        val_mae = np.mean(val_maes)
-        best_val = min(best_val, val_mae)
+            val_maes = []
 
-        trial.report(val_mae, epoch)
+            with torch.no_grad():
+                for imgs, labels in val_loader:
+                    imgs = imgs.to(config.DEVICE, non_blocking=True)
+                    labels = labels.to(config.DEVICE, non_blocking=True).view(-1, 1)
 
-        if trial.should_prune():
-            del train_loader, val_loader, optimizer, criterion, model
-            torch.cuda.empty_cache()
-            gc.collect()
-            raise optuna.TrialPruned()
+                    preds = model(imgs)
 
-    del train_loader, val_loader, optimizer, criterion, model
-    torch.cuda.empty_cache()
-    gc.collect()
+                    preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                    labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
-    return best_val
+                    mae = np.mean(np.abs(preds_real - labels_real))
+                    val_maes.append(mae)
+
+            val_mae = np.mean(val_maes)
+            best_val = min(best_val, val_mae)
+
+            trial.report(val_mae, epoch)
+
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+
+        return best_val
+
+    except torch.cuda.OutOfMemoryError:
+        torch.cuda.empty_cache()
+        gc.collect()
+        raise optuna.TrialPruned()
+
+    finally:
+        del train_loader
+        del val_loader
+        del optimizer
+        del criterion
+        del model
+
+        gc.collect()
+        torch.cuda.empty_cache()
 
 
 def main():
@@ -197,7 +212,6 @@ def main():
         ),
         n_trials=1_000_000,
         show_progress_bar=True,
-        catch=(torch.cuda.OutOfMemoryError, RuntimeError),
         gc_after_trial=True,
     )
 
