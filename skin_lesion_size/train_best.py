@@ -131,7 +131,7 @@ def main():
     for epoch in range(config.EPOCHS):
         model.train()
 
-        epoch_train_losses = []
+        epoch_train_maes = []
 
         train_bar = tqdm(
             train_loader,
@@ -144,17 +144,21 @@ def main():
             labels = labels.to(config.DEVICE).view(-1, 1)
 
             preds = model(imgs)
-
             loss = criterion(preds, labels)
 
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
-            epoch_train_losses.append(loss.item())
+
+            with torch.no_grad():
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                mae_train = np.mean(np.abs(preds_real - labels_real))
+                epoch_train_maes.append(mae_train)
 
             train_bar.set_postfix(loss=f"{loss.item():.4f}")
 
-        train_losses.append(np.mean(epoch_train_losses))
+        train_losses.append(np.mean(epoch_train_maes))
 
         model.eval()
 
@@ -245,16 +249,12 @@ def main():
 
     test_mae = np.mean(test_maes)
 
-    # -------------------------------------------------------
-    # Learning Curve
-    # -------------------------------------------------------
-
     plt.figure(figsize=(8, 5))
 
     plt.plot(
         range(1, len(train_losses) + 1),
         train_losses,
-        label="Train Loss",
+        label="Train MAE",
     )
 
     plt.plot(
@@ -264,7 +264,7 @@ def main():
     )
 
     plt.xlabel("Epoch")
-    plt.ylabel("Error")
+    plt.ylabel("MAE (mm)")
     plt.title("Learning Curve")
     plt.legend()
 
@@ -278,10 +278,6 @@ def main():
     )
 
     plt.close()
-
-    # -------------------------------------------------------
-    # Prediction Histogram
-    # -------------------------------------------------------
 
     plt.figure(figsize=(8, 5))
 
@@ -327,7 +323,6 @@ def main():
     with open(os.path.join(RESULTS_DIR, "best_params.json"), "w") as f:
         json.dump(study.best_params, f, indent=4)
 
-    # Criar tabela de resultados
     results_df = pd.DataFrame(
         {
             "isic_id": test_ids,
@@ -340,7 +335,6 @@ def main():
 
     results_df["signed_error"] = results_df["predicted"] - results_df["real"]
 
-    # 10 melhores previsões (menor erro)
     results_df.sort_values("error").head(10).to_csv(
         os.path.join(
             RESULTS_DIR,
@@ -348,8 +342,6 @@ def main():
         ),
         index=False,
     )
-
-    # 10 piores previsões (maior erro)
     results_df.sort_values(
         "error",
         ascending=False,
@@ -361,7 +353,6 @@ def main():
         index=False,
     )
 
-    # Modelo chutou grande, era pequena
     predicted_large_real_small = (
         results_df[results_df["signed_error"] > 0]
         .sort_values(
@@ -379,7 +370,6 @@ def main():
         index=False,
     )
 
-    # Modelo chutou pequena, era grande
     predicted_small_real_large = (
         results_df[results_df["signed_error"] < 0]
         .sort_values(
