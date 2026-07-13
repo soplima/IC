@@ -16,8 +16,10 @@ class ResidualBlock(nn.Module):
     Shortcut allows gradients to flow through deeper networks.
     """
 
-    def __init__(self, in_channels, out_channels):
+    def __init__(self, in_channels, out_channels, activation):
         super().__init__()
+
+        self.activation = activation
 
         self.conv1 = nn.Conv2d(in_channels, out_channels, 3, padding=1)
 
@@ -34,12 +36,12 @@ class ResidualBlock(nn.Module):
     def forward(self, x):
         identity = self.shortcut(x)
 
-        out = F.relu(self.bn1(self.conv1(x)))
+        out = self.activation(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
 
         out += identity
 
-        return F.relu(out)
+        return self.activation(out)
 
 
 class SmallResNet(nn.Module):
@@ -78,32 +80,32 @@ class SmallResNet(nn.Module):
     ):
         super().__init__()
 
+        if activation == "relu":
+            self.activation = nn.ReLU()
+        elif activation == "gelu":
+            self.activation = nn.GELU()
+        else:
+            self.activation = nn.SiLU()
+
         self.stem = nn.Sequential(
             nn.Conv2d(3, channels, 3, padding=1),
-            nn.ReLU(),
+            self.activation,
         )
 
-        self.layer1 = ResidualBlock(channels, channels)
+        self.layer1 = ResidualBlock(channels, channels, self.activation)
         self.down1 = nn.MaxPool2d(2)
 
-        self.layer2 = ResidualBlock(channels, channels * 2)
+        self.layer2 = ResidualBlock(channels, channels * 2, self.activation)
         self.down2 = nn.MaxPool2d(2)
 
-        self.layer3 = ResidualBlock(channels * 2, channels * 4)
+        self.layer3 = ResidualBlock(channels * 2, channels * 4, self.activation)
 
         self.pool = nn.AdaptiveAvgPool2d(1)
-
-        if activation == "relu":
-            act = nn.ReLU()
-        elif activation == "gelu":
-            act = nn.GELU()
-        else:
-            act = nn.SiLU()
 
         self.head = nn.Sequential(
             nn.Flatten(),
             nn.Linear(channels * 4, hidden),
-            act,
+            self.activation,
             nn.Dropout(dropout),
             nn.Linear(hidden, 1),
         )
