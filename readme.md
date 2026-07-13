@@ -9,7 +9,7 @@ The project combines a lightweight CNN architecture, patient-safe data splitting
 ## Features
 
 - Custom **Residual CNN (SmallResNet)** designed for regression tasks
-- Automated **hyperparameter optimization** using Optuna, including learning rate, weight decay, dropout, and activation selection
+- Automated Optuna search over learning rate, weight decay, dropout, and network-wide activation function (ReLU, GELU or SiLU)
 - **Patient-safe train/validation/test splits** using `GroupShuffleSplit`
 - **Target standardization** with automatic inverse transformation during evaluation
 - Early stopping based on validation MAE
@@ -57,32 +57,38 @@ Input Image (139×139×3)
 Stem Convolution
         │
         ▼
+Activation (ReLU / GELU / SiLU)
+        │
+        ▼
 Residual Block 1
-(Base Channels)
         │
      MaxPool
         │
         ▼
 Residual Block 2
-(Channels × 2)
         │
      MaxPool
         │
         ▼
 Residual Block 3
-(Channels × 4)
         │
         ▼
-AdaptiveAvgPool2D (1×1)
+Adaptive Average Pooling
         │
         ▼
 Flatten
         │
         ▼
-Linear → ReLU → Linear
+Linear
+        │
+Activation (ReLU / GELU / SiLU)
+        │
+Dropout
+        │
+Linear
         │
         ▼
-Regression Output
+Predicted Lesion Diameter
 ```
 
 ---
