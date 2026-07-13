@@ -30,6 +30,7 @@ evaluate.py
 visualize_model.py
 cnn.py
 baseline.py
+**/resultados/
 
 
 # Optional: CSVs if they are large/generated (only if not needed in repo)
