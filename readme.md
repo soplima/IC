@@ -140,6 +140,34 @@ The same `random_state=42` split logic is used in both `search.py` and `train_be
 
 ---
 
+## Training Set Balancing
+
+The lesion diameter distribution is highly imbalanced. Most lesions are relatively small, with approximately 69% of the training samples having a diameter below 4 mm, while lesions larger than 15 mm represent less than 0.2% of the dataset.
+
+Training directly on this distribution would bias the model toward the most common lesion sizes, making it difficult to learn meaningful representations for larger lesions.
+
+To mitigate this issue, the training pipeline uses PyTorch's `WeightedRandomSampler`. Lesion diameters are first grouped into coarse size bins, and each training sample is assigned a weight inversely proportional to the frequency of its corresponding bin:
+
+weights = len(train_df_final) / counts
+
+where counts is the number of training samples in each size bin.
+
+During training, the sampler draws examples with replacement, increasing the probability of selecting rare lesion sizes while reducing the dominance of the most frequent ones. As a result, each mini-batch contains a much more balanced distribution of lesion sizes.
+
+The size bins used for weighting are:
+
+Lesion Diameter (mm)	Bin
+0–4	0
+4–6	1
+6–8	2
+8–10	3
+10–15	4
+>15	5
+
+This balancing strategy is applied only to the training set. Validation and test sets preserve the original data distribution so that model performance is evaluated under realistic conditions.
+
+---
+
 ## Hyperparameter Optimization
 
 **Hyperparameter search now runs as a fully independent, long-lived process (`search.py`), decoupled from final model training (`train_best.py`).** This means:
