@@ -156,13 +156,14 @@ During training, the sampler draws examples with replacement, increasing the pro
 
 The size bins used for weighting are:
 
-Lesion Diameter (mm)	Bin
-0–4	0
-4–6	1
-6–8	2
-8–10	3
-10–15	4
->15	5
+| Lesion Diameter (mm) | Bin |
+|-----------------------|-----|
+| 0–4                   | 0   |
+| 4–6                   | 1   |
+| 6–8                   | 2   |
+| 8–10                  | 3   |
+| 10–15                 | 4   |
+| >15                   | 5   |
 
 This balancing strategy is applied only to the training set. Validation and test sets preserve the original data distribution so that model performance is evaluated under realistic conditions.
 
