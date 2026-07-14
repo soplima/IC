@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from tqdm import tqdm
 import matplotlib
 
@@ -74,6 +74,33 @@ def main():
     )
 
     train_df_final = train_val_df.iloc[train_idx2]
+
+    bins = [0, 4, 6, 8, 10, 15, float("inf")]
+    labels = [0, 1, 2, 3, 4, 5]
+
+    train_df_final = train_df_final.copy()
+
+    train_df_final["size_bin"] = pd.cut(
+        train_df_final["clin_size_long_diam_mm"],
+        bins=bins,
+        labels=labels,
+        include_lowest=True,
+    ).astype(int)
+
+    counts = train_df_final["size_bin"].value_counts().sort_index()
+
+    # quanto mais rara a classe, maior o peso
+    weights = len(train_df_final) / counts
+    sample_weights = train_df_final["size_bin"].map(weights).values
+
+    sample_weights = torch.DoubleTensor(sample_weights)
+
+    sampler = WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(sample_weights),
+        replacement=True,
+    )
+
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
@@ -91,7 +118,8 @@ def main():
     train_loader = DataLoader(
         train_ds,
         batch_size=best["batch_size"],
-        shuffle=True,
+        shuffle=False,
+        sampler=sampler,
         num_workers=config.NUM_WORKERS,
         pin_memory=True,
         persistent_workers=True,
