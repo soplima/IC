@@ -12,6 +12,9 @@ The project combines a lightweight CNN architecture, patient-safe data splitting
 - Automated Optuna search over learning rate, weight decay, dropout, and network-wide activation function (ReLU, GELU or SiLU)
 - **Patient-safe train/validation/test splits** using `GroupShuffleSplit`
 - **Target standardization** with automatic inverse transformation during evaluation
+- Targeted data augmentation for underrepresented lesion sizes
+- Balanced mini-batch sampling using `WeightedRandomSampler`
+- Per-size-bin evaluation with detailed test metrics and visualization
 - Early stopping based on validation MAE
 - Automatic checkpoint saving
 - GPU acceleration when available
@@ -105,6 +108,25 @@ Images are:
 4. Scaled to **[0, 1]**
 5. Normalized using predefined ISIC channel statistics
 
+### Data Augmentation
+
+To improve generalization on underrepresented lesion sizes, data augmentation is selectively applied during training.
+
+Only lesions with diameters:
+
+- ≤ 2 mm
+- ≥ 10 mm
+
+receive random augmentations, including:
+
+- Horizontal flip
+- Vertical flip
+- Random rotation (±20°)
+- Random brightness adjustment
+- Random contrast adjustment
+
+Common lesion sizes remain unmodified. Validation and test images are never augmented.
+
 ### Target Processing
 
 The target variable:
@@ -154,16 +176,18 @@ where counts is the number of training samples in each size bin.
 
 During training, the sampler draws examples with replacement, increasing the probability of selecting rare lesion sizes while reducing the dominance of the most frequent ones. As a result, each mini-batch contains a much more balanced distribution of lesion sizes.
 
-The size bins used for weighting are:
+The training samples are divided into the following size bins:
 
 | Lesion Diameter (mm) | Bin |
-|-----------------------|-----|
-| 0–4                   | 0   |
-| 4–6                   | 1   |
-| 6–8                   | 2   |
-| 8–10                  | 3   |
-| 10–15                 | 4   |
-| >15                   | 5   |
+|----------------------|-----|
+| 0–2 | 0 |
+| 2–4 | 1 |
+| 4–6 | 2 |
+| 6–8 | 3 |
+| 8–10 | 4 |
+| 10–15 | 5 |
+| 15–20 | 6 |
+| >20 | 7 |
 
 This balancing strategy is applied only to the training set. Validation and test sets preserve the original data distribution so that model performance is evaluated under realistic conditions.
 
@@ -232,7 +256,9 @@ Can be run at any time, independently of whether the search is still running:
 4. Applies early stopping based on validation MAE
 5. Saves the best checkpoint (`models/best_model.pth`)
 6. Evaluates on the held-out test set
-7. Writes final metrics to `final_results.txt` and `best_params.json`
+7. Computes detailed per-size-bin evaluation metrics
+8. Generates evaluation plots
+9. Saves prediction analyses and summary reports
 
 You can re-run `train_best.py` as many times as you like as the search improves in the background, each time picking up the latest best parameters.
 
@@ -352,6 +378,25 @@ where:
 - `ŷᵢ` = predicted lesion size
 
 Lower values indicate better predictive performance.
+
+## Detailed Test Evaluation
+
+Besides the overall test MAE, the pipeline performs a detailed error analysis.
+
+After testing, predictions are grouped according to lesion diameter, and the following statistics are computed for each size range:
+
+- Number of samples
+- Mean Absolute Error (MAE)
+- Standard deviation of the error
+- Median error
+- Maximum error
+
+The results are exported to:
+
+- `mae_per_size_bin.csv`
+- `mae_per_size_bin.png`
+
+This allows verifying whether improvements obtained through balanced sampling and targeted data augmentation translate into better performance on rare lesion sizes, rather than only improving the global MAE.
 
 ## Baseline Definition (Important)
 
