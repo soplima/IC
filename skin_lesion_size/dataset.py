@@ -19,13 +19,14 @@ import config
 
 
 class ISICDataset(Dataset):
-    def __init__(self, df, target_scaler):
+    def __init__(self, df, target_scaler, augment=False):
         self.df = df.reset_index(drop=True)
         self.hdf5_path = config.HDF5_PATH
 
         self.target_mean = target_scaler.mean_[0]
         self.target_scale = target_scaler.scale_[0]
         self.hdf5 = None
+        self.augment = augment
 
     def __del__(self):
         if self.hdf5 is not None:
@@ -33,6 +34,47 @@ class ISICDataset(Dataset):
 
     def __len__(self):
         return len(self.df)
+
+    def augment_rare_image(self, image):
+        """
+        Data augmentation for rare large lesions.
+        Input: RGB image as numpy array
+        """
+
+        if np.random.rand() < 0.5:
+            image = cv2.flip(image, 1)
+
+        if np.random.rand() < 0.3:
+            image = cv2.flip(image, 0)
+
+        if np.random.rand() < 0.5:
+            angle = np.random.uniform(-20, 20)
+
+            h, w = image.shape[:2]
+
+            matrix = cv2.getRotationMatrix2D(
+                (w // 2, h // 2),
+                angle,
+                1.0,
+            )
+
+            image = cv2.warpAffine(
+                image,
+                matrix,
+                (w, h),
+            )
+
+        if np.random.rand() < 0.5:
+            alpha = np.random.uniform(0.8, 1.2)  # contraste
+            beta = np.random.uniform(-20, 20)  # brilho
+
+            image = cv2.convertScaleAbs(
+                image,
+                alpha=alpha,
+                beta=beta,
+            )
+
+        return image
 
     def __getitem__(self, idx):
         if self.hdf5 is None:
@@ -42,17 +84,20 @@ class ISICDataset(Dataset):
         img_id = row["isic_id"]
         img_bytes = self.hdf5[img_id][()]
 
-        # Decodificação da imagem
         image = np.frombuffer(img_bytes, np.uint8)
         image = cv2.imdecode(image, cv2.IMREAD_COLOR)
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+        size = row["clin_size_long_diam_mm"]
+
+        if self.augment and (size <= 2 or size >= 10):
+            image = self.augment_rare_image(image)
+
         image = cv2.resize(image, config.IMG_SIZE)
 
-        # Normalização usando as constantes do config
         image = torch.tensor(image, dtype=torch.float32).permute(2, 0, 1) / 255.0
         image = (image - config.MEAN) / config.STD
 
-        # Target scaling
         label_raw = row["clin_size_long_diam_mm"]
         label_scaled = (label_raw - self.target_mean) / self.target_scale
         label = torch.tensor(label_scaled, dtype=torch.float32)
