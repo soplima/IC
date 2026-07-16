@@ -75,8 +75,8 @@ def main():
 
     train_df_final = train_val_df.iloc[train_idx2]
 
-    bins = [0, 4, 6, 8, 10, 15, float("inf")]
-    labels = [0, 1, 2, 3, 4, 5]
+    bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
+    labels = [0, 1, 2, 3, 4, 5, 6, 7]
 
     train_df_final = train_df_final.copy()
 
@@ -90,6 +90,7 @@ def main():
     counts = train_df_final["size_bin"].value_counts().sort_index()
 
     # quanto mais rara a classe, maior o peso
+    # weights = 1 / np.sqrt(counts)
     weights = len(train_df_final) / counts
     sample_weights = train_df_final["size_bin"].map(weights).values
 
@@ -111,14 +112,13 @@ def main():
     else:
         joblib.dump(target_scaler, "target_scaler.pkl")
 
-    train_ds = ISICDataset(train_df_final, target_scaler)
-    val_ds = ISICDataset(val_df_final, target_scaler)
-    test_ds = ISICDataset(test_df, target_scaler)
+    train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
+    val_ds = ISICDataset(val_df_final, target_scaler, augment=False)
+    test_ds = ISICDataset(test_df, target_scaler, augment=False)
 
     train_loader = DataLoader(
         train_ds,
         batch_size=best["batch_size"],
-        shuffle=False,
         sampler=sampler,
         num_workers=config.NUM_WORKERS,
         pin_memory=True,
@@ -362,6 +362,69 @@ def main():
     results_df["error"] = abs(results_df["predicted"] - results_df["real"])
 
     results_df["signed_error"] = results_df["predicted"] - results_df["real"]
+
+    bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
+    labels = [
+        "0-2",
+        "2-4",
+        "4-6",
+        "6-8",
+        "8-10",
+        "10-15",
+        "15-20",
+        "20+",
+    ]
+
+    results_df["size_bin"] = pd.cut(
+        results_df["real"],
+        bins=bins,
+        labels=labels,
+        include_lowest=True,
+    )
+
+    bin_results = (
+        results_df.groupby("size_bin", observed=True)
+        .agg(
+            samples=("real", "count"),
+            mae=("error", "mean"),
+            std=("error", "std"),
+            median_error=("error", "median"),
+            max_error=("error", "max"),
+        )
+        .reset_index()
+    )
+
+    bin_results.to_csv(
+        os.path.join(
+            RESULTS_DIR,
+            "mae_per_size_bin.csv",
+        ),
+        index=False,
+    )
+
+    plt.figure(figsize=(8, 5))
+
+    plt.bar(
+        bin_results["size_bin"].astype(str),
+        bin_results["mae"],
+    )
+
+    plt.xlabel("Lesion diameter (mm)")
+    plt.ylabel("MAE (mm)")
+    plt.title("Test MAE by lesion size")
+
+    plt.grid(axis="y", alpha=0.3)
+
+    plt.savefig(
+        os.path.join(
+            RESULTS_DIR,
+            "mae_per_size_bin.png",
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
+
+    plt.close()
 
     results_df.sort_values("error").head(10).to_csv(
         os.path.join(
