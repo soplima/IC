@@ -191,6 +191,10 @@ The training samples are divided into the following size bins:
 
 This balancing strategy is applied only to the training set. Validation and test sets preserve the original data distribution so that model performance is evaluated under realistic conditions.
 
+## Learning Curve
+
+![Learning Curve](results_com_data_augmentation/learning_curve.png)
+
 ---
 
 ## Hyperparameter Optimization
@@ -492,17 +496,9 @@ The model achieves its lowest prediction error for lesions between **2 and 6 mm*
 
 This behavior closely follows the underlying data distribution, where very large lesions are extremely rare. Although balanced sampling and targeted data augmentation expose the model to these lesions more frequently during training, they cannot compensate for the limited diversity of available examples.
 
-## Error Analysis
+## Performance Across Lesion Sizes
 
-Inspection of individual predictions revealed two consistent error patterns.
-
-First, very large lesions were systematically **underestimated**. For example, lesions with true diameters above 20 mm were frequently predicted between approximately 5 and 10 mm. This behavior indicates regression toward the mean, where predictions are biased toward the most frequently observed lesion sizes.
-
-Second, a small number of very small lesions were substantially **overestimated**. These cases were rare and may correspond to atypical images, annotation errors, or other outliers that warrant further inspection.
-
-Despite these extreme cases, the vast majority of predictions were considerably more accurate. Many lesions in the dominant 2–6 mm range were predicted with errors well below 1 mm, and numerous examples exhibited errors close to numerical precision.
-
-Overall, the error analysis suggests that the proposed CNN effectively captures lesion size for common cases while remaining limited by the scarcity of very large lesions in the training data.
+![MAE per Size Bin](results_com_data_augmentation/mae_per_size_bin.png)
 
 ## Error Analysis
 
@@ -515,6 +511,10 @@ Second, a small number of very small lesions were substantially **overestimated*
 Despite these extreme cases, the vast majority of predictions were considerably more accurate. Many lesions in the dominant 2–6 mm range were predicted with errors well below 1 mm, and numerous examples exhibited errors close to numerical precision.
 
 Overall, the error analysis suggests that the proposed CNN effectively captures lesion size for common cases while remaining limited by the scarcity of very large lesions in the training data.
+
+## Prediction Error Distribution
+
+![Prediction Histogram](results_com_data_augmentation/prediction_histogram.png)
 
 
 ## Reproducibility
