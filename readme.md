@@ -193,7 +193,7 @@ This balancing strategy is applied only to the training set. Validation and test
 
 ## Learning Curve
 
-![Learning Curve](results_com_data_augmentation/learning_curve.png)
+![Learning Curve](results/results_com_data_augmentation/learning_curve.png)
 
 ---
 
@@ -498,7 +498,7 @@ This behavior closely follows the underlying data distribution, where very large
 
 ## Performance Across Lesion Sizes
 
-![MAE per Size Bin](results_com_data_augmentation/mae_per_size_bin.png)
+![MAE](results/results_com_data_augmentation/mae_per_size_bin.png)
 
 ## Error Analysis
 
@@ -514,7 +514,7 @@ Overall, the error analysis suggests that the proposed CNN effectively captures 
 
 ## Prediction Error Distribution
 
-![Learning Curve](results/results_com_data_augmentation/learning_curve.png)
+![Prediction Histogram](results/results_com_data_augmentation/prediction_histogram.png)
 
 
 ## Reproducibility
