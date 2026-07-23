@@ -440,21 +440,82 @@ This is a strong and standard baseline for MAE because:
 ## Example Results
 
 ```text
-Best Optuna MAE: 1.8412
+Best Optuna MAE: 0.5989 mm
 
 Best Parameters:
 {
-  "lr": 0.00034,
-  "channels": 32,
-  "hidden": 256,
-  "batch_size": 128,
-  "weight_decay": 1e-05
+    "lr": 0.000429654,
+    "channels": 32,
+    "hidden": 256,
+    "dropout": 0.16083,
+    "activation": "relu",
+    "batch_size": 64,
+    "weight_decay": 0.004751
 }
 
-Test MAE: 1.9204 mm
+Validation MAE: 0.8437 mm
+Test MAE: 0.7412 mm
 ```
 
 ---
+
+## Final Results
+
+The best model identified through Optuna achieved the following performance:
+
+| Metric | Value |
+|--------|------:|
+| Best Optuna MAE | **0.5989 mm** |
+| Validation MAE | **0.8437 mm** |
+| Test MAE | **0.7412 mm** |
+
+Compared with the constant median baseline (1.075 mm), the proposed CNN reduced the prediction error by approximately **31%**, demonstrating that the network successfully learns meaningful visual information related to lesion size rather than relying on the average lesion diameter.
+
+The final test MAE was slightly lower than the validation MAE, suggesting that the model generalizes well to unseen patients without evidence of severe overfitting.
+
+## Performance Across Lesion Sizes
+
+To better understand model behavior, prediction errors were analyzed across different lesion diameter ranges.
+
+| Lesion Diameter (mm) | Samples | MAE (mm) |
+|----------------------|--------:|---------:|
+| 0–2 | 481 | 1.41 |
+| 2–4 | 55,706 | 0.64 |
+| 4–6 | 17,559 | 0.77 |
+| 6–8 | 4,900 | 1.11 |
+| 8–10 | 1,708 | 1.44 |
+| 10–15 | 1,024 | 2.05 |
+| 15–20 | 151 | 4.01 |
+| >20 | 16 | 9.33 |
+
+The model achieves its lowest prediction error for lesions between **2 and 6 mm**, which also represent the majority of the dataset. Prediction accuracy decreases progressively as lesion diameter increases, with the largest errors occurring for lesions larger than 15 mm.
+
+This behavior closely follows the underlying data distribution, where very large lesions are extremely rare. Although balanced sampling and targeted data augmentation expose the model to these lesions more frequently during training, they cannot compensate for the limited diversity of available examples.
+
+## Error Analysis
+
+Inspection of individual predictions revealed two consistent error patterns.
+
+First, very large lesions were systematically **underestimated**. For example, lesions with true diameters above 20 mm were frequently predicted between approximately 5 and 10 mm. This behavior indicates regression toward the mean, where predictions are biased toward the most frequently observed lesion sizes.
+
+Second, a small number of very small lesions were substantially **overestimated**. These cases were rare and may correspond to atypical images, annotation errors, or other outliers that warrant further inspection.
+
+Despite these extreme cases, the vast majority of predictions were considerably more accurate. Many lesions in the dominant 2–6 mm range were predicted with errors well below 1 mm, and numerous examples exhibited errors close to numerical precision.
+
+Overall, the error analysis suggests that the proposed CNN effectively captures lesion size for common cases while remaining limited by the scarcity of very large lesions in the training data.
+
+## Error Analysis
+
+Inspection of individual predictions revealed two consistent error patterns.
+
+First, very large lesions were systematically **underestimated**. For example, lesions with true diameters above 20 mm were frequently predicted between approximately 5 and 10 mm. This behavior indicates regression toward the mean, where predictions are biased toward the most frequently observed lesion sizes.
+
+Second, a small number of very small lesions were substantially **overestimated**. These cases were rare and may correspond to atypical images, annotation errors, or other outliers that warrant further inspection.
+
+Despite these extreme cases, the vast majority of predictions were considerably more accurate. Many lesions in the dominant 2–6 mm range were predicted with errors well below 1 mm, and numerous examples exhibited errors close to numerical precision.
+
+Overall, the error analysis suggests that the proposed CNN effectively captures lesion size for common cases while remaining limited by the scarcity of very large lesions in the training data.
+
 
 ## Reproducibility
 
@@ -467,3 +528,17 @@ To ensure reproducibility, the pipeline automatically saves:
 - The full, resumable Optuna study (`optuna.db`)
 
 This enables exact experiment replication and deployment-ready inference, even across interrupted and resumed search sessions.
+
+## Limitations and Future Work
+
+Although the proposed training strategy combines weighted sampling, targeted data augmentation, and automated hyperparameter optimization, the lesion size distribution remains highly imbalanced. Lesions larger than 15 mm account for only a very small fraction of the available dataset, limiting the model's ability to learn representative visual patterns for these cases.
+
+Balanced sampling improves the probability of observing rare lesions during training but does not generate additional visual diversity. Consequently, prediction performance degrades for the largest lesion categories, where only a handful of examples are available.
+
+Future work could investigate:
+
+- Collecting additional large-lesion images.
+- More advanced augmentation techniques.
+- Weighted regression losses that place greater emphasis on rare lesion sizes.
+- Transfer learning using pretrained CNN backbones.
+- Multi-task learning that jointly predicts lesion size and additional clinical attributes.
