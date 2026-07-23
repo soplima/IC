@@ -514,7 +514,7 @@ Overall, the error analysis suggests that the proposed CNN effectively captures 
 
 ## Prediction Error Distribution
 
-![Prediction Histogram](results_com_data_augmentation/prediction_histogram.png)
+![Learning Curve](results/results_com_data_augmentation/learning_curve.png)
 
 
 ## Reproducibility
