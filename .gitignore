@@ -21,7 +21,6 @@ __pycache__/
 # Logs
 *.log
 *.pth
-*.png
 *.gv
 model_architecture
 model_architecture.md
