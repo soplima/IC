@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
-from torch.utils.data import DataLoader, WeightedRandomSampler
+from torch.utils.data import DataLoader
 from tqdm import tqdm
 import matplotlib
 
@@ -74,34 +74,6 @@ def main():
     )
 
     train_df_final = train_val_df.iloc[train_idx2]
-
-    bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
-    labels = [0, 1, 2, 3, 4, 5, 6, 7]
-
-    train_df_final = train_df_final.copy()
-
-    train_df_final["size_bin"] = pd.cut(
-        train_df_final["clin_size_long_diam_mm"],
-        bins=bins,
-        labels=labels,
-        include_lowest=True,
-    ).astype(int)
-
-    counts = train_df_final["size_bin"].value_counts().sort_index()
-
-    # quanto mais rara a classe, maior o peso
-    # weights = 1 / np.sqrt(counts)
-    weights = len(train_df_final) / counts
-    sample_weights = train_df_final["size_bin"].map(weights).values
-
-    sample_weights = torch.DoubleTensor(sample_weights)
-
-    sampler = WeightedRandomSampler(
-        weights=sample_weights,
-        num_samples=len(sample_weights),
-        replacement=True,
-    )
-
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
@@ -112,14 +84,14 @@ def main():
     else:
         joblib.dump(target_scaler, "target_scaler.pkl")
 
-    train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
-    val_ds = ISICDataset(val_df_final, target_scaler, augment=False)
-    test_ds = ISICDataset(test_df, target_scaler, augment=False)
+    train_ds = ISICDataset(train_df_final, target_scaler)
+    val_ds = ISICDataset(val_df_final, target_scaler)
+    test_ds = ISICDataset(test_df, target_scaler)
 
     train_loader = DataLoader(
         train_ds,
         batch_size=best["batch_size"],
-        sampler=sampler,
+        shuffle=True,
         num_workers=config.NUM_WORKERS,
         pin_memory=True,
         persistent_workers=True,
@@ -159,7 +131,7 @@ def main():
     for epoch in range(config.EPOCHS):
         model.train()
 
-        epoch_train_maes = []
+        epoch_train_losses = []
 
         train_bar = tqdm(
             train_loader,
@@ -172,21 +144,17 @@ def main():
             labels = labels.to(config.DEVICE).view(-1, 1)
 
             preds = model(imgs)
+
             loss = criterion(preds, labels)
 
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
-
-            with torch.no_grad():
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
-                mae_train = np.mean(np.abs(preds_real - labels_real))
-                epoch_train_maes.append(mae_train)
+            epoch_train_losses.append(loss.item())
 
             train_bar.set_postfix(loss=f"{loss.item():.4f}")
 
-        train_losses.append(np.mean(epoch_train_maes))
+        train_losses.append(np.mean(epoch_train_losses))
 
         model.eval()
 
@@ -277,12 +245,16 @@ def main():
 
     test_mae = np.mean(test_maes)
 
+    # -------------------------------------------------------
+    # Learning Curve
+    # -------------------------------------------------------
+
     plt.figure(figsize=(8, 5))
 
     plt.plot(
         range(1, len(train_losses) + 1),
         train_losses,
-        label="Train MAE",
+        label="Train Loss",
     )
 
     plt.plot(
@@ -292,7 +264,7 @@ def main():
     )
 
     plt.xlabel("Epoch")
-    plt.ylabel("MAE (mm)")
+    plt.ylabel("Error")
     plt.title("Learning Curve")
     plt.legend()
 
@@ -306,6 +278,10 @@ def main():
     )
 
     plt.close()
+
+    # -------------------------------------------------------
+    # Prediction Histogram
+    # -------------------------------------------------------
 
     plt.figure(figsize=(8, 5))
 
@@ -351,6 +327,7 @@ def main():
     with open(os.path.join(RESULTS_DIR, "best_params.json"), "w") as f:
         json.dump(study.best_params, f, indent=4)
 
+    # Criar tabela de resultados
     results_df = pd.DataFrame(
         {
             "isic_id": test_ids,
@@ -363,8 +340,44 @@ def main():
 
     results_df["signed_error"] = results_df["predicted"] - results_df["real"]
 
+    # -------------------------------------------------------
+    # MAE por bin
+    # -------------------------------------------------------
+
     bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
-    labels = [
+    labels = list(range(8))
+
+    results_df["size_bin"] = pd.cut(
+        results_df["real"],
+        bins=bins,
+        labels=labels,
+        include_lowest=True,
+    ).astype(int)
+
+    bin_results = (
+        results_df.groupby("size_bin", observed=True)
+        .agg(
+            samples=("error", "count"),
+            mae=("error", "mean"),
+            std=("error", "std"),
+            min_size=("real", "min"),
+            max_size=("real", "max"),
+        )
+        .reset_index()
+    )
+
+    print("\nMAE por bin")
+    print(bin_results)
+
+    log("\nMAE por bin:")
+    log(bin_results.to_string(index=False))
+
+    bin_results.to_csv(
+        os.path.join(RESULTS_DIR, "mae_per_bin.csv"),
+        index=False,
+    )
+
+    bin_results["range"] = [
         "0-2",
         "2-4",
         "4-6",
@@ -372,40 +385,13 @@ def main():
         "8-10",
         "10-15",
         "15-20",
-        "20+",
+        ">20",
     ]
-
-    results_df["size_bin"] = pd.cut(
-        results_df["real"],
-        bins=bins,
-        labels=labels,
-        include_lowest=True,
-    )
-
-    bin_results = (
-        results_df.groupby("size_bin", observed=True)
-        .agg(
-            samples=("real", "count"),
-            mae=("error", "mean"),
-            std=("error", "std"),
-            median_error=("error", "median"),
-            max_error=("error", "max"),
-        )
-        .reset_index()
-    )
-
-    bin_results.to_csv(
-        os.path.join(
-            RESULTS_DIR,
-            "mae_per_size_bin.csv",
-        ),
-        index=False,
-    )
 
     plt.figure(figsize=(8, 5))
 
     plt.bar(
-        bin_results["size_bin"].astype(str),
+        bin_results["range"],
         bin_results["mae"],
     )
 
@@ -426,6 +412,7 @@ def main():
 
     plt.close()
 
+    # 10 melhores previsões (menor erro)
     results_df.sort_values("error").head(10).to_csv(
         os.path.join(
             RESULTS_DIR,
@@ -433,6 +420,8 @@ def main():
         ),
         index=False,
     )
+
+    # 10 piores previsões (maior erro)
     results_df.sort_values(
         "error",
         ascending=False,
@@ -444,6 +433,7 @@ def main():
         index=False,
     )
 
+    # Modelo chutou grande, era pequena
     predicted_large_real_small = (
         results_df[results_df["signed_error"] > 0]
         .sort_values(
@@ -461,6 +451,7 @@ def main():
         index=False,
     )
 
+    # Modelo chutou pequena, era grande
     predicted_small_real_large = (
         results_df[results_df["signed_error"] < 0]
         .sort_values(
