@@ -93,7 +93,7 @@ def main():
 
     counts = train_df_final["size_bin"].value_counts().sort_index()
 
-    target = int(0.10 * counts.max())
+    target = int(0.05 * counts.max())
 
     log(f"Maior bin: {counts.max()} imagens")
     log(f"Alvo para oversampling: {target} imagens")
