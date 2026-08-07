@@ -1,4 +1,4 @@
-Best Optuna MAE: 0.6666755080223083
-Best Params: {'lr': 0.00044200029802235745, 'channels': 32, 'hidden': 256, 'dropout': 0.2371777604482053, 'activation': 'relu', 'batch_size': 64, 'weight_decay': 0.004816590516082979}
-Validation MAE: 0.5705
-Test MAE: 0.5106
+Best Optuna MAE: 0.5988688468933105
+Best Params: {'lr': 0.00042965406967082864, 'channels': 32, 'hidden': 256, 'dropout': 0.16083003210660465, 'activation': 'relu', 'batch_size': 64, 'weight_decay': 0.0047510056334686135}
+Validation MAE: 0.5743
+Test MAE: 0.5090
