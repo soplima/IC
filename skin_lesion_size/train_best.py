@@ -11,6 +11,7 @@ from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+from scipy.stats import entropy
 import matplotlib
 
 matplotlib.use("Agg")
@@ -32,6 +33,29 @@ os.makedirs(RESULTS_DIR, exist_ok=True)
 def log(msg):
     print(msg)
     logging.info(msg)
+
+
+def compute_kld(real_values, pred_values, bins=30, value_range=None):
+    """
+    KLD(P_pred || Q_real): quanto a distribuição das predições
+    diverge da distribuição real de treino.
+    """
+    if value_range is None:
+        value_range = (
+            min(np.min(real_values), np.min(pred_values)),
+            max(np.max(real_values), np.max(pred_values)),
+        )
+    real_hist, edges = np.histogram(
+        real_values, bins=bins, range=value_range, density=False
+    )
+    pred_hist, _ = np.histogram(pred_values, bins=edges, density=False)
+    eps = 1e-8
+    p_real = real_hist / real_hist.sum() + eps
+    p_pred = pred_hist / pred_hist.sum() + eps
+    p_real = p_real / p_real.sum()
+    p_pred = p_pred / p_pred.sum()
+    kld = entropy(p_pred, p_real)
+    return kld
 
 
 def main():
@@ -91,20 +115,23 @@ def main():
     target_scaler = StandardScaler()
     target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
 
+    # 1. Calcule o alvo de 10% do maior bin
     counts = train_df_final["size_bin"].value_counts().sort_index()
-
     target = int(0.10 * counts.max())
 
     log(f"Maior bin: {counts.max()} imagens")
-    log(f"Alvo para oversampling: {target} imagens")
+    log(f"Alvo para oversampling (10%): {target} imagens")
 
     augmented_dfs = []
 
     for bin_id in counts.index:
-        subset = train_df_final[train_df_final["size_bin"] == bin_id]
+        subset = train_df_final[train_df_final["size_bin"] == bin_id].copy()
 
+        # Marca que as originais NÃO são sintetizadas/duplicadas
+        subset["is_augmented"] = False
         augmented_dfs.append(subset)
 
+        # Se o bin tiver menos do que os 10% da meta, gera a diferença em duplicatas
         if len(subset) < target:
             n_extra = target - len(subset)
 
@@ -112,14 +139,13 @@ def main():
                 n=n_extra,
                 replace=True,
                 random_state=42,
-            )
+            ).copy()
 
+            # Marca que ESTAS linhas especificamente são duplicadas (precisam de transformação)
+            extra["is_augmented"] = True
             augmented_dfs.append(extra)
 
-    train_df_final = pd.concat(
-        augmented_dfs,
-        ignore_index=True,
-    )
+    train_df_final = pd.concat(augmented_dfs, ignore_index=True)
 
     log("Distribuição após oversampling:")
     log(train_df_final["size_bin"].value_counts().sort_index().to_string())
@@ -294,6 +320,12 @@ def main():
 
     test_mae = np.mean(test_maes)
 
+    real_train_distribution = train_val_df.iloc[train_idx2][
+        "clin_size_long_diam_mm"
+    ].values
+    kld_value = compute_kld(real_train_distribution, np.array(test_preds))
+    log(f"KLD (predições vs distribuição real de treino): {kld_value:.6f}")
+
     plt.figure(figsize=(8, 5))
 
     plt.plot(
@@ -364,6 +396,7 @@ def main():
         f.write(f"Best Params: {study.best_params}\n")
         f.write(f"Validation MAE: {best_val_mae:.4f}\n")
         f.write(f"Test MAE: {test_mae:.4f}\n")
+        f.write(f"KLD (pred vs real train dist): {kld_value:.6f}\n")
 
     with open(os.path.join(RESULTS_DIR, "best_params.json"), "w") as f:
         json.dump(study.best_params, f, indent=4)
@@ -379,6 +412,8 @@ def main():
     results_df["error"] = abs(results_df["predicted"] - results_df["real"])
 
     results_df["signed_error"] = results_df["predicted"] - results_df["real"]
+
+    results_df["relative_error"] = (results_df["error"] / results_df["real"]) * 100
 
     bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
     labels = [
@@ -407,6 +442,7 @@ def main():
             std=("error", "std"),
             median_error=("error", "median"),
             max_error=("error", "max"),
+            mean_relative_error=("relative_error", "mean"),
         )
         .reset_index()
     )
@@ -419,16 +455,31 @@ def main():
         index=False,
     )
 
+    # === CÓDIGO NOVO (Plota em Porcentagem %) ===
     plt.figure(figsize=(8, 5))
 
-    plt.bar(
+    bars = plt.bar(
         bin_results["size_bin"].astype(str),
-        bin_results["mae"],
+        bin_results["mean_relative_error"],
     )
 
-    plt.xlabel("Lesion diameter (mm)")
-    plt.ylabel("MAE (mm)")
-    plt.title("Test MAE by lesion size")
+    for bar in bars:
+        height = bar.get_height()
+        plt.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            height + 1.0,
+            f"{height:.1f}%",
+            ha="center",
+            va="bottom",
+            fontsize=9,
+        )
+
+    plt.xlabel("Lesion diameter bin (mm)")
+    plt.ylabel("Mean Relative Error (%)")
+    plt.title("Relative MAE (%) by Lesion Size Bin")
+
+    max_val = bin_results["mean_relative_error"].max()
+    plt.ylim(0, max_val * 1.15)
 
     plt.grid(axis="y", alpha=0.3)
 
