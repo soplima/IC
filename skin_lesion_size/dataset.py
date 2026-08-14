@@ -48,7 +48,7 @@ class ISICDataset(Dataset):
             image = cv2.flip(image, 0)
 
         if np.random.rand() < 0.5:
-            angle = np.random.uniform(-20, 20)
+            angle = np.random.uniform(-5, 5)
 
             h, w = image.shape[:2]
 
@@ -63,11 +63,10 @@ class ISICDataset(Dataset):
                 matrix,
                 (w, h),
             )
-
         if np.random.rand() < 0.5:
-            alpha = np.random.uniform(0.8, 1.2)  # contraste
-            beta = np.random.uniform(-20, 20)  # brilho
-
+            alpha = np.random.uniform(0.97, 1.03)  # contraste
+            beta = np.random.uniform(-5, 5)  # brilho
+            
             image = cv2.convertScaleAbs(
                 image,
                 alpha=alpha,
@@ -87,8 +86,10 @@ class ISICDataset(Dataset):
         image = np.frombuffer(img_bytes, np.uint8)
         image = cv2.imdecode(image, cv2.IMREAD_COLOR)
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        
+        is_augmented = row.get("is_augmented", False)
 
-        if self.augment and row["size_bin"] in {0, 3, 4, 5, 6, 7}:
+        if self.augment and is_augmented:
             image = self.augment_rare_image(image)
 
         image = cv2.resize(image, config.IMG_SIZE)
