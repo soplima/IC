@@ -1,0 +1,9 @@
+{
+    "lr": 0.00042965406967082864,
+    "channels": 32,
+    "hidden": 256,
+    "dropout": 0.16083003210660465,
+    "activation": "relu",
+    "batch_size": 64,
+    "weight_decay": 0.0047510056334686135
+}
