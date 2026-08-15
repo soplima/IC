@@ -1,4 +1,5 @@
 Best Optuna MAE: 0.5988688468933105
 Best Params: {'lr': 0.00042965406967082864, 'channels': 32, 'hidden': 256, 'dropout': 0.16083003210660465, 'activation': 'relu', 'batch_size': 64, 'weight_decay': 0.0047510056334686135}
-Validation MAE: 0.5743
-Test MAE: 0.5090
+Validation MAE: 0.5686
+Test MAE: 0.5088
+KLD (pred vs real train dist): 0.062722
