@@ -1,5 +1,3 @@
-Yes. Your content is already mostly Markdown, but it contains a few formatting issues (notably the `Plaintext`/`Bash` labels and some LaTeX escaping). Here is a cleaned, ready-to-save `README.md` version:
-
 # Skin Lesion Size Regression with CNN & Optuna
 
 A production-ready deep learning pipeline for predicting skin lesion diameter (`clin_size_long_diam_mm`) from dermoscopic images using a custom residual convolutional neural network built in PyTorch.
