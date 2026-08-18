@@ -8,7 +8,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Caminhos
 HDF5_PATH = os.path.join(BASE_DIR, "train-image.hdf5")
 METADATA_PATH = os.path.join(BASE_DIR, "train-metadata.csv")
-MODELS_DIR = os.path.join(BASE_DIR, "models")
+MODELS_DIR = os.path.join(BASE_DIR, "models_10")
 
 os.makedirs(MODELS_DIR, exist_ok=True)
 
