@@ -320,11 +320,9 @@ def main():
 
     test_mae = np.mean(test_maes)
 
-    real_train_distribution = train_val_df.iloc[train_idx2][
-        "clin_size_long_diam_mm"
-    ].values
-    kld_value = compute_kld(real_train_distribution, np.array(test_preds))
-    log(f"KLD (predições vs distribuição real de treino): {kld_value:.6f}")
+    real_test_distribution = test_df["clin_size_long_diam_mm"].values
+    kld_value = compute_kld(real_test_distribution, np.array(test_preds))
+    log(f"KLD (predições vs distribuição real de teste): {kld_value:.6f}")
 
     plt.figure(figsize=(8, 5))
 
@@ -396,7 +394,7 @@ def main():
         f.write(f"Best Params: {study.best_params}\n")
         f.write(f"Validation MAE: {best_val_mae:.4f}\n")
         f.write(f"Test MAE: {test_mae:.4f}\n")
-        f.write(f"KLD (pred vs real train dist): {kld_value:.6f}\n")
+        f.write(f"KLD (pred vs real test dist): {kld_value:.6f}\n")
 
     with open(os.path.join(RESULTS_DIR, "best_params.json"), "w") as f:
         json.dump(study.best_params, f, indent=4)
