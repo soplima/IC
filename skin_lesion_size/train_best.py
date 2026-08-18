@@ -98,6 +98,7 @@ def main():
     )
 
     train_df_final = train_val_df.iloc[train_idx2].copy()
+    original_train_df = train_df_final.copy()
 
     bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
     labels = [0, 1, 2, 3, 4, 5, 6, 7]
@@ -295,6 +296,26 @@ def main():
 
     model.eval()
 
+    train_preds = []
+    train_labels = []
+
+    with torch.no_grad():
+        for imgs, labels, _ in train_loader:
+            imgs = imgs.to(config.DEVICE)
+            labels = labels.to(config.DEVICE).view(-1, 1)
+
+            preds = model(imgs)
+
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+
+            train_preds.extend(preds_real.flatten())
+            train_labels.extend(labels_real.flatten())
+
+    train_preds = np.array(train_preds)
+    train_labels = np.array(train_labels)
+
     test_preds = []
     test_labels = []
     test_ids = []
@@ -320,9 +341,42 @@ def main():
 
     test_mae = np.mean(test_maes)
 
+    real_train_distribution = original_train_df["clin_size_long_diam_mm"].values
+
     real_test_distribution = test_df["clin_size_long_diam_mm"].values
-    kld_value = compute_kld(real_test_distribution, np.array(test_preds))
-    log(f"KLD (predições vs distribuição real de teste): {kld_value:.6f}")
+
+    # Usa exatamente o mesmo range para as duas métricas
+    all_values = np.concatenate(
+        [
+            real_train_distribution,
+            train_preds,
+            real_test_distribution,
+            test_preds,
+        ]
+    )
+
+    kld_range = (
+        np.min(all_values),
+        np.max(all_values),
+    )
+
+    # KLD das predições do TREINO vs valores reais do TREINO
+    kld_train = compute_kld(
+        real_train_distribution,
+        train_preds,
+        value_range=kld_range,
+    )
+
+    # KLD das predições do TESTE vs valores reais do TESTE
+    kld_test = compute_kld(
+        real_test_distribution,
+        test_preds,
+        value_range=kld_range,
+    )
+
+    log(f"KLD (predições treino vs real treino): {kld_train:.6f}")
+
+    log(f"KLD (predições teste vs real teste): {kld_test:.6f}")
 
     plt.figure(figsize=(8, 5))
 
@@ -394,7 +448,8 @@ def main():
         f.write(f"Best Params: {study.best_params}\n")
         f.write(f"Validation MAE: {best_val_mae:.4f}\n")
         f.write(f"Test MAE: {test_mae:.4f}\n")
-        f.write(f"KLD (pred vs real test dist): {kld_value:.6f}\n")
+        f.write(f"KLD (predições treino vs real treino): {kld_train:.6f}\n")
+        f.write(f"KLD (predições teste vs real teste): {kld_test:.6f}\n")
 
     with open(os.path.join(RESULTS_DIR, "best_params.json"), "w") as f:
         json.dump(study.best_params, f, indent=4)
