@@ -101,7 +101,8 @@ def main():
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
-    target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
+    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
+    target_scaler.fit(log_targets)
 
     if os.path.exists("target_scaler.pkl"):
         target_scaler = joblib.load("target_scaler.pkl")
@@ -191,9 +192,12 @@ def main():
 
                 preds = model(imgs)
 
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                preds_real = np.expm1(
+                    target_scaler.inverse_transform(preds.cpu().numpy())
+                )
+                labels_real = np.expm1(
+                    target_scaler.inverse_transform(labels.cpu().numpy())
+                )
 
                 mae = np.mean(np.abs(preds_real - labels_real))
 
@@ -257,9 +261,11 @@ def main():
 
             preds = model(imgs)
 
-            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
 
-            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            labels_real = np.expm1(
+                target_scaler.inverse_transform(labels.cpu().numpy())
+            )
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
 

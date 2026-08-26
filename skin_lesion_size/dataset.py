@@ -54,7 +54,8 @@ class ISICDataset(Dataset):
 
         # Target scaling
         label_raw = row["clin_size_long_diam_mm"]
-        label_scaled = (label_raw - self.target_mean) / self.target_scale
+        label_log = np.log1p(label_raw)
+        label_scaled = (label_log - self.target_mean) / self.target_scale
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
         return image, label, img_id
