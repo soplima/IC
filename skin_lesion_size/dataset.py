@@ -19,13 +19,19 @@ import config
 
 
 class ISICDataset(Dataset):
-    def __init__(self, df, target_scaler):
+    def __init__(self, df, target_scaler, sample_weights=None):
         self.df = df.reset_index(drop=True)
         self.hdf5_path = config.HDF5_PATH
 
         self.target_mean = target_scaler.mean_[0]
         self.target_scale = target_scaler.scale_[0]
         self.hdf5 = None
+
+        if sample_weights is not None:
+            self.sample_weights = np.asarray(sample_weights, dtype=np.float32)
+        else:
+            # val/test não precisam de peso: usa 1.0 (neutro)
+            self.sample_weights = np.ones(len(self.df), dtype=np.float32)
 
     def __del__(self):
         if self.hdf5 is not None:
@@ -54,8 +60,11 @@ class ISICDataset(Dataset):
 
         # Target scaling
         label_raw = row["clin_size_long_diam_mm"]
-        label_log = np.log1p(label_raw)
-        label_scaled = (label_log - self.target_mean) / self.target_scale
+        # label_log = np.log1p(label_raw)  # DESATIVADO: teste sem log-transform
+        # label_scaled = (label_log - self.target_mean) / self.target_scale
+        label_scaled = (label_raw - self.target_mean) / self.target_scale
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
-        return image, label, img_id
+        weight = torch.tensor(self.sample_weights[idx], dtype=torch.float32)
+
+        return image, label, weight, img_id

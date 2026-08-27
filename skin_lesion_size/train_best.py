@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 import matplotlib
 from scipy.stats import entropy
+from scipy.stats import gaussian_kde
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -58,6 +59,23 @@ def compute_kld(real_values, pred_values, bins=30, value_range=None):
     return kld
 
 
+def compute_density_weights(values, alpha=1.0, min_weight=0.2, max_weight=5.0):
+    """
+    a density-based reweighting formulation inspired by DenseWeight
+    DenseWeight algorithm (Steininger et al., 2021)
+    Peso inversamente proporcional à densidade (KDE) do valor-alvo.
+    alpha controla a agressividade (1.0 = inverso direto da densidade).
+    Clipa e normaliza para média 1, evitando explosão de gradiente
+    em regiões extremamente raras.
+    """
+    kde = gaussian_kde(values)
+    density = kde(values)
+    weights = 1.0 / np.power(density, alpha)
+    weights = weights / weights.mean()
+    weights = np.clip(weights, min_weight, max_weight)
+    return weights
+
+
 def main():
     log(f"Iniciando treinamento final no dispositivo: {config.DEVICE}")
 
@@ -101,15 +119,20 @@ def main():
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
-    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
-    target_scaler.fit(log_targets)
+    # log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)  # DESATIVADO: teste sem log-transform
+    # target_scaler.fit(log_targets)
+    raw_targets = train_df_final[["clin_size_long_diam_mm"]].values
+    target_scaler.fit(raw_targets)
 
     if os.path.exists("target_scaler.pkl"):
         target_scaler = joblib.load("target_scaler.pkl")
     else:
         joblib.dump(target_scaler, "target_scaler.pkl")
 
-    train_ds = ISICDataset(train_df_final, target_scaler)
+    # Pesos por densidade: calculados sobre a mesma escala usada no fit do scaler
+    train_weights = compute_density_weights(raw_targets.flatten())
+
+    train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
     val_ds = ISICDataset(val_df_final, target_scaler)
     test_ds = ISICDataset(test_df, target_scaler)
 
@@ -144,7 +167,7 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    criterion = nn.SmoothL1Loss(beta=0.5)
+    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -164,13 +187,15 @@ def main():
             leave=False,
         )
 
-        for imgs, labels, _ in train_bar:
+        for imgs, labels, weights, _ in train_bar:
             imgs = imgs.to(config.DEVICE)
             labels = labels.to(config.DEVICE).view(-1, 1)
+            weights = weights.to(config.DEVICE).view(-1, 1)
 
             preds = model(imgs)
 
-            loss = criterion(preds, labels)
+            loss_per_sample = criterion(preds, labels)
+            loss = (loss_per_sample * weights).mean()
 
             optimizer.zero_grad()
             loss.backward()
@@ -186,18 +211,16 @@ def main():
         val_maes = []
 
         with torch.no_grad():
-            for imgs, labels, _ in val_loader:
+            for imgs, labels, _, _ in val_loader:
                 imgs = imgs.to(config.DEVICE)
                 labels = labels.to(config.DEVICE).view(-1, 1)
 
                 preds = model(imgs)
 
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
+                # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))  # DESATIVADO: sem log
+                # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))  # DESATIVADO: sem log
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
                 mae = np.mean(np.abs(preds_real - labels_real))
 
@@ -254,18 +277,18 @@ def main():
     test_maes = []
 
     with torch.no_grad():
-        for imgs, labels, ids in test_loader:
+        for imgs, labels, _, ids in test_loader:
             imgs = imgs.to(config.DEVICE)
             labels = labels.to(config.DEVICE).view(-1, 1)
             test_ids.extend(ids)
 
             preds = model(imgs)
 
-            preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+            # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))  # DESATIVADO: sem log
+            # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))  # DESATIVADO: sem log
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
-            labels_real = np.expm1(
-                target_scaler.inverse_transform(labels.cpu().numpy())
-            )
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
 
