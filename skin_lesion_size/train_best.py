@@ -59,6 +59,30 @@ def compute_kld(real_values, pred_values, bins=30, value_range=None):
     return kld
 
 
+class LogCoshLoss(nn.Module):
+    """
+    Log-Cosh Loss: log(cosh(pred - target))
+    Suave em todo ponto (diferente do Huber/SmoothL1, que tem uma
+    quebra em beta), quadrática perto de zero e ~linear para erros
+    grandes (robusta a outliers).
+    """
+
+    def __init__(self, reduction="none"):
+        super().__init__()
+        self.reduction = reduction
+
+    def forward(self, pred, target):
+        diff = pred - target
+        # log(cosh(x)) = x + softplus(-2x) - log(2)  (forma numericamente estável)
+        loss = diff + nn.functional.softplus(-2.0 * diff) - np.log(2.0)
+
+        if self.reduction == "mean":
+            return loss.mean()
+        elif self.reduction == "sum":
+            return loss.sum()
+        return loss  # "none"
+
+
 def compute_density_weights(values, alpha=1.0, min_weight=0.2, max_weight=5.0):
     """
     a density-based reweighting formulation inspired by DenseWeight
@@ -167,7 +191,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
