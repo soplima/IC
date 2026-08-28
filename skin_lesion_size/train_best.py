@@ -113,7 +113,9 @@ def main():
 
     # dataset original
     target_scaler = StandardScaler()
-    target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
+    # target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
+    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
+    target_scaler.fit(log_targets)
 
     # 1. Calcule o alvo de 10% do maior bin
     counts = train_df_final["size_bin"].value_counts().sort_index()
@@ -222,8 +224,14 @@ def main():
             optimizer.step()
 
             with torch.no_grad():
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                preds_real = np.expm1(
+                    target_scaler.inverse_transform(preds.cpu().numpy())
+                )
+                labels_real = np.expm1(
+                    target_scaler.inverse_transform(labels.cpu().numpy())
+                )
                 mae_train = np.mean(np.abs(preds_real - labels_real))
                 epoch_train_maes.append(mae_train)
 
@@ -242,10 +250,16 @@ def main():
 
                 preds = model(imgs)
 
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
 
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
+                preds_real = np.expm1(
+                    target_scaler.inverse_transform(preds.cpu().numpy())
+                )
+                labels_real = np.expm1(
+                    target_scaler.inverse_transform(labels.cpu().numpy())
+                )
                 mae = np.mean(np.abs(preds_real - labels_real))
 
                 val_maes.append(mae)
@@ -308,9 +322,14 @@ def main():
 
             preds = model(imgs)
 
-            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
 
-            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+
+            labels_real = np.expm1(
+                target_scaler.inverse_transform(labels.cpu().numpy())
+            )
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
 

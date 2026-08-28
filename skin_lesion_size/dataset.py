@@ -66,7 +66,7 @@ class ISICDataset(Dataset):
         if np.random.rand() < 0.5:
             alpha = np.random.uniform(0.97, 1.03)  # contraste
             beta = np.random.uniform(-5, 5)  # brilho
-            
+
             image = cv2.convertScaleAbs(
                 image,
                 alpha=alpha,
@@ -86,7 +86,7 @@ class ISICDataset(Dataset):
         image = np.frombuffer(img_bytes, np.uint8)
         image = cv2.imdecode(image, cv2.IMREAD_COLOR)
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        
+
         is_augmented = row.get("is_augmented", False)
 
         if self.augment and is_augmented:
@@ -98,7 +98,9 @@ class ISICDataset(Dataset):
         image = (image - config.MEAN) / config.STD
 
         label_raw = row["clin_size_long_diam_mm"]
-        label_scaled = (label_raw - self.target_mean) / self.target_scale
+        label_log = np.log1p(label_raw)
+        label_scaled = (label_log - self.target_mean) / self.target_scale
+        # label_scaled = (label_raw - self.target_mean) / self.target_scale
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
         return image, label, img_id
