@@ -119,10 +119,10 @@ def main():
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
-    # log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)  # DESATIVADO: teste sem log-transform
-    # target_scaler.fit(log_targets)
-    raw_targets = train_df_final[["clin_size_long_diam_mm"]].values
-    target_scaler.fit(raw_targets)
+    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
+    target_scaler.fit(log_targets)
+    # raw_targets = train_df_final[["clin_size_long_diam_mm"]].values
+    # target_scaler.fit(raw_targets)
 
     if os.path.exists("target_scaler.pkl"):
         target_scaler = joblib.load("target_scaler.pkl")
@@ -130,7 +130,7 @@ def main():
         joblib.dump(target_scaler, "target_scaler.pkl")
 
     # Pesos por densidade: calculados sobre a mesma escala usada no fit do scaler
-    train_weights = compute_density_weights(raw_targets.flatten())
+    train_weights = compute_density_weights(log_targets.flatten())
 
     train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
     val_ds = ISICDataset(val_df_final, target_scaler)
@@ -217,10 +217,14 @@ def main():
 
                 preds = model(imgs)
 
-                # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))  # DESATIVADO: sem log
-                # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))  # DESATIVADO: sem log
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                preds_real = np.expm1(
+                    target_scaler.inverse_transform(preds.cpu().numpy())
+                )  # DESATIVADO: sem log
+                labels_real = np.expm1(
+                    target_scaler.inverse_transform(labels.cpu().numpy())
+                )  # DESATIVADO: sem log
+                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
                 mae = np.mean(np.abs(preds_real - labels_real))
 
@@ -284,10 +288,14 @@ def main():
 
             preds = model(imgs)
 
-            # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))  # DESATIVADO: sem log
-            # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))  # DESATIVADO: sem log
-            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            preds_real = np.expm1(
+                target_scaler.inverse_transform(preds.cpu().numpy())
+            )  # DESATIVADO: sem log
+            labels_real = np.expm1(
+                target_scaler.inverse_transform(labels.cpu().numpy())
+            )  # DESATIVADO: sem log
+            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
