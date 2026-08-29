@@ -11,7 +11,7 @@ from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-from scipy.stats import entropy
+from scipy.stats import entropy, gaussian_kde
 import matplotlib
 
 matplotlib.use("Agg")
@@ -56,6 +56,18 @@ def compute_kld(real_values, pred_values, bins=30, value_range=None):
     p_pred = p_pred / p_pred.sum()
     kld = entropy(p_pred, p_real)
     return kld
+
+
+def compute_density_weights(values, alpha=1.0, min_weight=0.2, max_weight=5.0):
+    """
+    Peso inversamente proporcional à densidade (KDE) do valor-alvo.
+    """
+    kde = gaussian_kde(values)
+    density = kde(values)
+    weights = 1.0 / np.power(density, alpha)
+    weights = weights / weights.mean()
+    weights = np.clip(weights, min_weight, max_weight)
+    return weights
 
 
 def main():
@@ -113,9 +125,9 @@ def main():
 
     # dataset original
     target_scaler = StandardScaler()
-    # target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
-    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
-    target_scaler.fit(log_targets)
+    # log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
+    # target_scaler.fit(log_targets)
+    target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
 
     # 1. Calcule o alvo de 10% do maior bin
     counts = train_df_final["size_bin"].value_counts().sort_index()
@@ -157,7 +169,14 @@ def main():
     else:
         joblib.dump(target_scaler, "target_scaler.pkl")
 
-    train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
+    # Pesos por densidade, calculados sobre a distribuição já com oversampling
+    train_weights = compute_density_weights(
+        train_df_final["clin_size_long_diam_mm"].values
+    )
+
+    train_ds = ISICDataset(
+        train_df_final, target_scaler, augment=True, sample_weights=train_weights
+    )
     val_ds = ISICDataset(val_df_final, target_scaler, augment=False)
     test_ds = ISICDataset(test_df, target_scaler, augment=False)
 
@@ -192,7 +211,7 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    criterion = nn.SmoothL1Loss(beta=0.5)
+    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -212,26 +231,24 @@ def main():
             leave=False,
         )
 
-        for imgs, labels, _ in train_bar:
+        for imgs, labels, weights, _ in train_bar:
             imgs = imgs.to(config.DEVICE)
             labels = labels.to(config.DEVICE).view(-1, 1)
+            weights = weights.to(config.DEVICE).view(-1, 1)
 
             preds = model(imgs)
-            loss = criterion(preds, labels)
+            loss_per_sample = criterion(preds, labels)
+            loss = (loss_per_sample * weights).mean()
 
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
 
             with torch.no_grad():
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
+                # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+                # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
                 mae_train = np.mean(np.abs(preds_real - labels_real))
                 epoch_train_maes.append(mae_train)
 
@@ -244,22 +261,16 @@ def main():
         val_maes = []
 
         with torch.no_grad():
-            for imgs, labels, _ in val_loader:
+            for imgs, labels, _, _ in val_loader:
                 imgs = imgs.to(config.DEVICE)
                 labels = labels.to(config.DEVICE).view(-1, 1)
 
                 preds = model(imgs)
 
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
-
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
+                # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+                # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
                 mae = np.mean(np.abs(preds_real - labels_real))
 
                 val_maes.append(mae)
@@ -315,21 +326,17 @@ def main():
     test_maes = []
 
     with torch.no_grad():
-        for imgs, labels, ids in test_loader:
+        for imgs, labels, _, ids in test_loader:
             imgs = imgs.to(config.DEVICE)
             labels = labels.to(config.DEVICE).view(-1, 1)
             test_ids.extend(ids)
 
             preds = model(imgs)
 
-            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-
-            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
-            preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
-
-            labels_real = np.expm1(
-                target_scaler.inverse_transform(labels.cpu().numpy())
-            )
+            # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+            # labels_real = np.expm1(target_scaler.inverse_transform(labels.cpu().numpy()))
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
 
