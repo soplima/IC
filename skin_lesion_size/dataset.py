@@ -103,11 +103,11 @@ class ISICDataset(Dataset):
         image = torch.tensor(image, dtype=torch.float32).permute(2, 0, 1) / 255.0
         image = (image - config.MEAN) / config.STD
 
-        # label_raw = row["clin_size_long_diam_mm"]
-        # label_log = np.log1p(label_raw)
-        # label_scaled = (label_log - self.target_mean) / self.target_scale
         label_raw = row["clin_size_long_diam_mm"]
-        label_scaled = (label_raw - self.target_mean) / self.target_scale
+        label_log = np.log1p(label_raw)
+        label_scaled = (label_log - self.target_mean) / self.target_scale
+        label_raw = row["clin_size_long_diam_mm"]
+        # label_scaled = (label_raw - self.target_mean) / self.target_scale
 
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
