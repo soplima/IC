@@ -106,7 +106,6 @@ class ISICDataset(Dataset):
         label_raw = row["clin_size_long_diam_mm"]
         label_log = np.log1p(label_raw)
         label_scaled = (label_log - self.target_mean) / self.target_scale
-        label_raw = row["clin_size_long_diam_mm"]
         # label_scaled = (label_raw - self.target_mean) / self.target_scale
 
         label = torch.tensor(label_scaled, dtype=torch.float32)
