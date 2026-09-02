@@ -280,7 +280,7 @@ def main():
                     target_scaler.inverse_transform(labels.cpu().numpy())
                 )
                 # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # labels_real = targeta_scaler.inverse_transform(labels.cpu().numpy())
                 mae_train = np.mean(np.abs(preds_real - labels_real))
                 epoch_train_maes.append(mae_train)
 
@@ -422,16 +422,22 @@ def main():
 
     plt.figure(figsize=(8, 5))
 
+    # Mesmo intervalo para real e predito
+    min_value = min(np.min(test_labels), np.min(test_preds))
+    max_value = max(np.max(test_labels), np.max(test_preds))
+
+    bin_edges = np.linspace(min_value, max_value, 31)  # 30 bins
+
     plt.hist(
         test_labels,
-        bins=30,
+        bins=bin_edges,
         alpha=0.5,
         label="Real",
     )
 
     plt.hist(
         test_preds,
-        bins=30,
+        bins=bin_edges,
         alpha=0.5,
         label="Predicted",
     )
