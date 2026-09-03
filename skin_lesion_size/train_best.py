@@ -155,9 +155,10 @@ def main():
 
     # Pesos por densidade: calculados sobre a mesma escala usada no fit do scaler
     # train_weights = compute_density_weights(log_targets.flatten())
+    train_weights = compute_density_weights(raw_targets.flatten())
 
-    # train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
-    train_ds = ISICDataset(train_df_final, target_scaler)
+    train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
+    # train_ds = ISICDataset(train_df_final, target_scaler)
     val_ds = ISICDataset(val_df_final, target_scaler)
     test_ds = ISICDataset(test_df, target_scaler)
 
