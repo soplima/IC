@@ -197,14 +197,14 @@ def main():
     # train_weights = compute_density_weights(
     #     np.log1p(train_df_final["clin_size_long_diam_mm"].values)
     # )
-    # # train_weights = compute_density_weights(
-    #     train_df_final["clin_size_long_diam_mm"].values
-    # )  # DESATIVADO: sem log
+    train_weights = compute_density_weights(
+        train_df_final["clin_size_long_diam_mm"].values
+    )  # DESATIVADO: sem log
 
-    # train_ds = ISICDataset(
-    #     train_df_final, target_scaler, augment=True, sample_weights=train_weights
-    # )
-    train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
+    train_ds = ISICDataset(
+        train_df_final, target_scaler, augment=True, sample_weights=train_weights
+    )
+    # train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
     val_ds = ISICDataset(val_df_final, target_scaler, augment=False)
     test_ds = ISICDataset(test_df, target_scaler, augment=False)
 
