@@ -27,7 +27,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-RESULTS_DIR = "results"
+RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_baseline")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 
@@ -114,7 +114,7 @@ def main():
     log(f"Melhor MAE de validação: {study.best_value:.6f}")
 
     train_df = pd.read_csv(config.METADATA_PATH)
-
+    train_df = train_df.dropna(subset=[config.TARGET_COL]).reset_index(drop=True)
     gss = GroupShuffleSplit(
         n_splits=1,
         test_size=0.2,
@@ -143,15 +143,10 @@ def main():
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
-    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
-    target_scaler.fit(log_targets)
-    # raw_targets = train_df_final[["clin_size_long_diam_mm"]].values
-    # target_scaler.fit(raw_targets)
-
-    if os.path.exists("target_scaler.pkl"):
-        target_scaler = joblib.load("target_scaler.pkl")
-    else:
-        joblib.dump(target_scaler, "target_scaler.pkl")
+    # log_targets = np.log1p(train_df_final[[config.TARGET_COL]].values)
+    # target_scaler.fit(log_targets)
+    raw_targets = train_df_final[[config.TARGET_COL]].values
+    target_scaler.fit(raw_targets)
 
     # Pesos por densidade: calculados sobre a mesma escala usada no fit do scaler
     # train_weights = compute_density_weights(log_targets.flatten())
@@ -193,8 +188,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
-    criterion = LogCoshLoss(reduction="none")
+    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    # criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -244,14 +239,14 @@ def main():
 
                 preds = model(imgs)
 
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )  # DESATIVADO: sem log
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )  # DESATIVADO: sem log
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # preds_real = np.expm1(
+                #     target_scaler.inverse_transform(preds.cpu().numpy())
+                # )  # DESATIVADO: sem log
+                # labels_real = np.expm1(
+                #     target_scaler.inverse_transform(labels.cpu().numpy())
+                # )  # DESATIVADO: sem log
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
                 mae = np.mean(np.abs(preds_real - labels_real))
 
@@ -315,14 +310,14 @@ def main():
 
             preds = model(imgs)
 
-            preds_real = np.expm1(
-                target_scaler.inverse_transform(preds.cpu().numpy())
-            )  # DESATIVADO: sem log
-            labels_real = np.expm1(
-                target_scaler.inverse_transform(labels.cpu().numpy())
-            )  # DESATIVADO: sem log
-            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            # preds_real = np.expm1(
+            #     target_scaler.inverse_transform(preds.cpu().numpy())
+            # )  # DESATIVADO: sem log
+            # labels_real = np.expm1(
+            #     target_scaler.inverse_transform(labels.cpu().numpy())
+            # )  # DESATIVADO: sem log
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
@@ -333,9 +328,7 @@ def main():
 
     test_mae = np.mean(test_maes)
 
-    real_train_distribution = train_val_df.iloc[train_idx2][
-        "clin_size_long_diam_mm"
-    ].values
+    real_train_distribution = train_val_df.iloc[train_idx2][config.TARGET_COL].values
     kld_value = compute_kld(real_train_distribution, np.array(test_preds))
     log(f"KLD (predições vs distribuição real de treino): {kld_value:.6f}")
 
@@ -445,17 +438,22 @@ def main():
     # MAE por bin
     # -------------------------------------------------------
 
-    bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
-    bin_labels = [
-        "0-2",
-        "2-4",
-        "4-6",
-        "6-8",
-        "8-10",
-        "10-15",
-        "15-20",
-        ">20",
-    ]
+    # bins = [0, 2, 4, 6, 8, 10, 15, 20, float("inf")]
+    # bin_labels = [
+    #     "0-2",
+    #     "2-4",
+    #     "4-6",
+    #     "6-8",
+    #     "8-10",
+    #     "10-15",
+    #     "15-20",
+    #     ">20",
+    # ]
+
+    q = np.quantile(train_df_final[config.TARGET_COL].values, [0, 0.25, 0.5, 0.75, 1.0])
+    q[0], q[-1] = -np.inf, np.inf
+    bins = list(np.unique(q))
+    bin_labels = [f"Q{i + 1}" for i in range(len(bins) - 1)]
 
     results_df["size_bin"] = pd.cut(
         results_df["real"],

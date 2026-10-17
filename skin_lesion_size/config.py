@@ -4,7 +4,6 @@ import torch
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-
 # Caminhos
 HDF5_PATH = os.path.join(BASE_DIR, "train-image.hdf5")
 METADATA_PATH = os.path.join(BASE_DIR, "train-metadata.csv")
@@ -30,3 +29,4 @@ EPOCHS = 500
 # Hardware
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 NUM_WORKERS = min(4, os.cpu_count() or 1)
+TARGET_COL = "tbp_lv_areaMM2"

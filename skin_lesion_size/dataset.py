@@ -59,10 +59,10 @@ class ISICDataset(Dataset):
         image = (image - config.MEAN) / config.STD
 
         # Target scaling
-        label_raw = row["clin_size_long_diam_mm"]
-        label_log = np.log1p(label_raw)  # DESATIVADO: teste sem log-transform
-        label_scaled = (label_log - self.target_mean) / self.target_scale
-        # label_scaled = (label_raw - self.target_mean) / self.target_scale
+        label_raw = row[config.TARGET_COL]
+        # label_log = np.log1p(label_raw)  # DESATIVADO: teste sem log-transform
+        # label_scaled = (label_log - self.target_mean) / self.target_scale
+        label_scaled = (label_raw - self.target_mean) / self.target_scale
         label = torch.tensor(label_scaled, dtype=torch.float32)
 
         weight = torch.tensor(self.sample_weights[idx], dtype=torch.float32)
