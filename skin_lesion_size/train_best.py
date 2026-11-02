@@ -27,7 +27,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_baseline")
+RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_logCosh_peso_log")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 
@@ -143,17 +143,17 @@ def main():
     val_df_final = train_val_df.iloc[val_idx2]
 
     target_scaler = StandardScaler()
-    # log_targets = np.log1p(train_df_final[[config.TARGET_COL]].values)
-    # target_scaler.fit(log_targets)
-    raw_targets = train_df_final[[config.TARGET_COL]].values
-    target_scaler.fit(raw_targets)
+    log_targets = np.log1p(train_df_final[[config.TARGET_COL]].values)
+    target_scaler.fit(log_targets)
+    # raw_targets = train_df_final[[config.TARGET_COL]].values
+    # target_scaler.fit(raw_targets)
 
     # Pesos por densidade: calculados sobre a mesma escala usada no fit do scaler
-    # train_weights = compute_density_weights(log_targets.flatten())
+    train_weights = compute_density_weights(log_targets.flatten())
     # train_weights = compute_density_weights(raw_targets.flatten())
 
-    # train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
-    train_ds = ISICDataset(train_df_final, target_scaler)
+    train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
+    # train_ds = ISICDataset(train_df_final, target_scaler)
     val_ds = ISICDataset(val_df_final, target_scaler)
     test_ds = ISICDataset(test_df, target_scaler)
 
@@ -188,8 +188,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
-    # criterion = LogCoshLoss(reduction="none")
+    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -239,14 +239,14 @@ def main():
 
                 preds = model(imgs)
 
-                # preds_real = np.expm1(
-                #     target_scaler.inverse_transform(preds.cpu().numpy())
-                # )  # DESATIVADO: sem log
-                # labels_real = np.expm1(
-                #     target_scaler.inverse_transform(labels.cpu().numpy())
-                # )  # DESATIVADO: sem log
-                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                preds_real = np.expm1(
+                    target_scaler.inverse_transform(preds.cpu().numpy())
+                )  # DESATIVADO: sem log
+                labels_real = np.expm1(
+                    target_scaler.inverse_transform(labels.cpu().numpy())
+                )  # DESATIVADO: sem log
+                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
                 mae = np.mean(np.abs(preds_real - labels_real))
 
@@ -310,14 +310,14 @@ def main():
 
             preds = model(imgs)
 
-            # preds_real = np.expm1(
-            #     target_scaler.inverse_transform(preds.cpu().numpy())
-            # )  # DESATIVADO: sem log
-            # labels_real = np.expm1(
-            #     target_scaler.inverse_transform(labels.cpu().numpy())
-            # )  # DESATIVADO: sem log
-            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            preds_real = np.expm1(
+                target_scaler.inverse_transform(preds.cpu().numpy())
+            )  # DESATIVADO: sem log
+            labels_real = np.expm1(
+                target_scaler.inverse_transform(labels.cpu().numpy())
+            )  # DESATIVADO: sem log
+            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
 
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
