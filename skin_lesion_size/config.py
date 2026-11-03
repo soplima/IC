@@ -30,3 +30,4 @@ EPOCHS = 500
 # Hardware
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 NUM_WORKERS = min(4, os.cpu_count() or 1)
+TARGET_COL = os.environ.get("TARGET_COL", "tbp_lv_areaMM2")

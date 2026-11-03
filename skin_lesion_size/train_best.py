@@ -26,7 +26,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-RESULTS_DIR = "results"
+RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_baseline")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 
@@ -108,6 +108,7 @@ def main():
     log(f"Melhor MAE de validação: {study.best_value:.6f}")
 
     train_df = pd.read_csv(config.METADATA_PATH)
+    train_df = train_df.dropna(subset=[config.TARGET_COL]).reset_index(drop=True)
 
     gss = GroupShuffleSplit(
         n_splits=1,
@@ -139,7 +140,7 @@ def main():
     labels = [0, 1, 2, 3, 4, 5, 6, 7]
 
     train_df_final["size_bin"] = pd.cut(
-        train_df_final["clin_size_long_diam_mm"],
+        train_df_final[config.TARGET_COL],
         bins=bins,
         labels=labels,
         include_lowest=True,
@@ -149,9 +150,9 @@ def main():
 
     # dataset original
     target_scaler = StandardScaler()
-    log_targets = np.log1p(train_df_final[["clin_size_long_diam_mm"]].values)
-    target_scaler.fit(log_targets)
-    # target_scaler.fit(train_df_final[["clin_size_long_diam_mm"]].values)
+    # log_targets = np.log1p(train_df_final[[config.TARGET_COL]].values)
+    # target_scaler.fit(log_targets)
+    target_scaler.fit(train_df_final[[config.TARGET_COL]].values)
 
     # 1. Calcule o alvo de 10% do maior bin
     counts = train_df_final["size_bin"].value_counts().sort_index()
@@ -188,17 +189,12 @@ def main():
     log("Distribuição após oversampling:")
     log(train_df_final["size_bin"].value_counts().sort_index().to_string())
 
-    if os.path.exists("target_scaler.pkl"):
-        target_scaler = joblib.load("target_scaler.pkl")
-    else:
-        joblib.dump(target_scaler, "target_scaler.pkl")
-
     # Pesos por densidade, calculados sobre a distribuição já com oversampling, em escala log
     # train_weights = compute_density_weights(
-    #     np.log1p(train_df_final["clin_size_long_diam_mm"].values)
+    #     np.log1p(train_df_final[config.TARGET_COL].values)
     # )
     # train_weights = compute_density_weights(
-    #     train_df_final["clin_size_long_diam_mm"].values
+    #     train_df_final[config.TARGET_COL].values
     # )  # DESATIVADO: sem log
 
     # train_ds = ISICDataset(
@@ -239,8 +235,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
-    criterion = LogCoshLoss(reduction="none")
+    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    # criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -274,14 +270,14 @@ def main():
             optimizer.step()
 
             with torch.no_grad():
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # preds_real = np.expm1(
+                #     target_scaler.inverse_transform(preds.cpu().numpy())
+                # )
+                # labels_real = np.expm1(
+                #     target_scaler.inverse_transform(labels.cpu().numpy())
+                # )
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
                 mae_train = np.mean(np.abs(preds_real - labels_real))
                 epoch_train_maes.append(mae_train)
 
@@ -300,14 +296,14 @@ def main():
 
                 preds = model(imgs)
 
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # preds_real = np.expm1(
+                #     target_scaler.inverse_transform(preds.cpu().numpy())
+                # )
+                # labels_real = np.expm1(
+                #     target_scaler.inverse_transform(labels.cpu().numpy())
+                # )
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
                 mae = np.mean(np.abs(preds_real - labels_real))
 
                 val_maes.append(mae)
@@ -370,12 +366,12 @@ def main():
 
             preds = model(imgs)
 
-            preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
-            labels_real = np.expm1(
-                target_scaler.inverse_transform(labels.cpu().numpy())
-            )
-            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+            # labels_real = np.expm1(
+            #     target_scaler.inverse_transform(labels.cpu().numpy())
+            # )
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
 
@@ -385,9 +381,7 @@ def main():
 
     test_mae = np.mean(test_maes)
 
-    real_train_distribution = train_val_df.iloc[train_idx2][
-        "clin_size_long_diam_mm"
-    ].values
+    real_train_distribution = train_val_df.iloc[train_idx2][config.TARGET_COL].values
     kld_value = compute_kld(real_train_distribution, np.array(test_preds))
     log(f"KLD (predições vs distribuição real de treino): {kld_value:.6f}")
 
