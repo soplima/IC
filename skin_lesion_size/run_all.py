@@ -8,7 +8,7 @@ TARGETS = [
     "tbp_lv_color_std_mean",
     "tbp_lv_radial_color_std_max",
 ]
-SUFFIX = "baseline"
+SUFFIX = "log_cosh_peso_log"
 SUMMARY = f"summary_{SUFFIX}.txt"
 
 with open(SUMMARY, "w") as f:
