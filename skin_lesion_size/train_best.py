@@ -6,6 +6,9 @@ import numpy as np
 import optuna
 import pandas as pd
 import torch
+import shutil
+import subprocess
+import sys
 import torch.nn as nn
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
@@ -27,8 +30,13 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_logCosh_peso_log")
-os.makedirs(RESULTS_DIR, exist_ok=True)
+USE_LOG = True
+
+EXP_NAME = f"{config.TARGET_COL}_log"
+RESULTS_DIR = os.path.join("results", EXP_NAME)
+MODEL_DIR = os.path.join(RESULTS_DIR, "modelo")
+MODEL_PATH = os.path.join(MODEL_DIR, "model.pth")
+os.makedirs(MODEL_DIR, exist_ok=True)
 
 
 def log(msg):
@@ -100,6 +108,126 @@ def compute_density_weights(values, alpha=1.0, min_weight=0.2, max_weight=5.0):
     return weights
 
 
+PREDICT_PY = """import json
+import os
+import sys
+import cv2
+import numpy as np
+import torch
+
+from models import SmallResNet
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+cfg = json.load(open(os.path.join(HERE, "model_config.json")))
+h = cfg["hparams"]
+
+model = SmallResNet(
+    channels=h["channels"],
+    hidden=h["hidden"],
+    activation=h["activation"],
+    dropout=h["dropout"],
+)
+model.load_state_dict(torch.load(os.path.join(HERE, "model.pth"), map_location="cpu"))
+model.eval()
+
+MEAN = torch.tensor(cfg["img_mean"]).view(3, 1, 1)
+STD = torch.tensor(cfg["img_std"]).view(3, 1, 1)
+
+
+def predict(path):
+    img = cv2.imread(path, cv2.IMREAD_COLOR)
+    img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    img = cv2.resize(img, tuple(cfg["img_size"]))
+    x = torch.tensor(img, dtype=torch.float32).permute(2, 0, 1) / 255.0
+    x = ((x - MEAN) / STD).unsqueeze(0)
+    with torch.no_grad():
+        z = model(x).item()
+    y = z * cfg["scaler_scale"] + cfg["scaler_mean"]
+    return float(np.expm1(y)) if cfg["use_log"] else float(y)
+
+
+if __name__ == "__main__":
+    for p in sys.argv[1:]:
+        print(p, predict(p))
+"""
+
+
+def save_model_package(
+    model_dir,
+    target_scaler,
+    best,
+    best_epoch,
+    val_mae,
+    test_mae,
+    kld_value,
+    train_df,
+    val_df,
+    test_df,
+):
+    # configuração e pré-processamento
+    cfg = {
+        "target_col": config.TARGET_COL,
+        "use_log": USE_LOG,
+        "hparams": {
+            k: best[k] for k in ("channels", "hidden", "activation", "dropout")
+        },
+        "scaler_mean": float(target_scaler.mean_[0]),
+        "scaler_scale": float(target_scaler.scale_[0]),
+        "img_size": list(config.IMG_SIZE),
+        "img_mean": config.MEAN.flatten().tolist(),
+        "img_std": config.STD.flatten().tolist(),
+        "best_epoch": best_epoch,
+        "val_mae": float(val_mae),
+        "test_mae": float(test_mae),
+        "kld": float(kld_value),
+    }
+    with open(os.path.join(model_dir, "model_config.json"), "w") as f:
+        json.dump(cfg, f, indent=4)
+
+    with open(os.path.join(model_dir, "best_params.json"), "w") as f:
+        json.dump(best, f, indent=4)
+
+    joblib.dump(target_scaler, os.path.join(model_dir, "target_scaler.pkl"))
+
+    # splits (pacientes e imagens de cada conjunto)
+    for nome, d in [("train", train_df), ("val", val_df), ("test", test_df)]:
+        d[["isic_id", "patient_id"]].to_csv(
+            os.path.join(model_dir, f"split_{nome}.csv"), index=False
+        )
+
+    # código necessário para carregar o modelo
+    here = os.path.dirname(os.path.abspath(__file__))
+    shutil.copy(os.path.join(here, "models.py"), os.path.join(model_dir, "models.py"))
+
+    with open(os.path.join(model_dir, "predict.py"), "w") as f:
+        f.write(PREDICT_PY)
+
+    # ambiente
+    try:
+        out = subprocess.run(
+            [sys.executable, "-m", "pip", "freeze"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        with open(os.path.join(model_dir, "requirements.txt"), "w") as f:
+            f.write(out)
+    except Exception as e:
+        log(f"Não foi possível gerar o requirements.txt: {e}")
+
+    with open(os.path.join(model_dir, "README.txt"), "w") as f:
+        f.write(
+            f"Modelo: {EXP_NAME}\n"
+            f"Alvo: {config.TARGET_COL} | log: {USE_LOG}\n"
+            f"Melhor época: {best_epoch} | Val MAE: {val_mae:.4f} | Test MAE: {test_mae:.4f}\n\n"
+            "Uso:\n"
+            "  pip install -r requirements.txt\n"
+            "  python predict.py imagem1.jpg imagem2.jpg\n\n"
+            "A saída está na unidade original do alvo.\n"
+        )
+    log(f"Pacote do modelo salvo em {model_dir}")
+
+
 def main():
     log(f"Iniciando treinamento final no dispositivo: {config.DEVICE}")
 
@@ -149,11 +277,11 @@ def main():
     # target_scaler.fit(raw_targets)
 
     # Pesos por densidade: calculados sobre a mesma escala usada no fit do scaler
-    train_weights = compute_density_weights(log_targets.flatten())
+    # train_weights = compute_density_weights(log_targets.flatten())
     # train_weights = compute_density_weights(raw_targets.flatten())
 
-    train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
-    # train_ds = ISICDataset(train_df_final, target_scaler)
+    # train_ds = ISICDataset(train_df_final, target_scaler, sample_weights=train_weights)
+    train_ds = ISICDataset(train_df_final, target_scaler)
     val_ds = ISICDataset(val_df_final, target_scaler)
     test_ds = ISICDataset(test_df, target_scaler)
 
@@ -188,8 +316,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
-    criterion = LogCoshLoss(reduction="none")
+    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    # criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -197,7 +325,7 @@ def main():
     val_maes_history = []
 
     log("Iniciando treinamento final...")
-
+    best_epoch = 0
     for epoch in range(config.EPOCHS):
         model.train()
 
@@ -261,13 +389,8 @@ def main():
             best_val_mae = val_mae
             epochs_without_improvement = 0
 
-            torch.save(
-                model.state_dict(),
-                os.path.join(
-                    config.MODELS_DIR,
-                    "best_model.pth",
-                ),
-            )
+            best_epoch = epoch + 1
+            torch.save(model.state_dict(), MODEL_PATH)
 
         else:
             epochs_without_improvement += 1
@@ -285,15 +408,7 @@ def main():
         pin_memory=True,
     )
 
-    model.load_state_dict(
-        torch.load(
-            os.path.join(
-                config.MODELS_DIR,
-                "best_model.pth",
-            ),
-            map_location=config.DEVICE,
-        )
-    )
+    model.load_state_dict(torch.load(MODEL_PATH, map_location=config.DEVICE))
 
     model.eval()
 
@@ -331,6 +446,19 @@ def main():
     real_train_distribution = train_val_df.iloc[train_idx2][config.TARGET_COL].values
     kld_value = compute_kld(real_train_distribution, np.array(test_preds))
     log(f"KLD (predições vs distribuição real de treino): {kld_value:.6f}")
+
+    save_model_package(
+        MODEL_DIR,
+        target_scaler,
+        best,
+        best_epoch,
+        best_val_mae,
+        test_mae,
+        kld_value,
+        train_val_df.iloc[train_idx2],
+        val_df_final,
+        test_df,
+    )
 
     # -------------------------------------------------------
     # Learning Curve
