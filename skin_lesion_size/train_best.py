@@ -26,7 +26,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_log_cosh_peso_log")
+RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_baseline")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 
@@ -150,9 +150,9 @@ def main():
 
     # dataset original - Scalar
     target_scaler = StandardScaler()
-    log_targets = np.log1p(train_df_final[[config.TARGET_COL]].values)
-    target_scaler.fit(log_targets)
-    # target_scaler.fit(train_df_final[[config.TARGET_COL]].values)
+    # log_targets = np.log1p(train_df_final[[config.TARGET_COL]].values)
+    # target_scaler.fit(log_targets)
+    target_scaler.fit(train_df_final[[config.TARGET_COL]].values)
 
     # 1. Calcule o alvo de 10% do maior bin
     counts = train_df_final["size_bin"].value_counts().sort_index()
@@ -190,17 +190,17 @@ def main():
     # log(train_df_final["size_bin"].value_counts().sort_index().to_string())
 
     # Pesos por densidade, calculados sobre a distribuição já com oversampling, em escala log
-    train_weights = compute_density_weights(
-        np.log1p(train_df_final[config.TARGET_COL].values)
-    )
+    # train_weights = compute_density_weights(
+    #     np.log1p(train_df_final[config.TARGET_COL].values)
+    # )
     # train_weights = compute_density_weights(
     #     train_df_final[config.TARGET_COL].values
     # )  # DESATIVADO: sem log
 
-    train_ds = ISICDataset(
-        train_df_final, target_scaler, augment=True, sample_weights=train_weights
-    )
-    # train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
+    # train_ds = ISICDataset(
+    #     train_df_final, target_scaler, augment=True, sample_weights=train_weights
+    # )
+    train_ds = ISICDataset(train_df_final, target_scaler, augment=True)
     val_ds = ISICDataset(val_df_final, target_scaler, augment=False)
     test_ds = ISICDataset(test_df, target_scaler, augment=False)
 
@@ -235,8 +235,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
-    criterion = LogCoshLoss(reduction="none")
+    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    # criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
@@ -270,14 +270,14 @@ def main():
             optimizer.step()
 
             with torch.no_grad():
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # preds_real = np.expm1(
+                #     target_scaler.inverse_transform(preds.cpu().numpy())
+                # )
+                # labels_real = np.expm1(
+                #     target_scaler.inverse_transform(labels.cpu().numpy())
+                # )
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
                 mae_train = np.mean(np.abs(preds_real - labels_real))
                 epoch_train_maes.append(mae_train)
 
@@ -296,14 +296,14 @@ def main():
 
                 preds = model(imgs)
 
-                preds_real = np.expm1(
-                    target_scaler.inverse_transform(preds.cpu().numpy())
-                )
-                labels_real = np.expm1(
-                    target_scaler.inverse_transform(labels.cpu().numpy())
-                )
-                # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-                # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+                # preds_real = np.expm1(
+                #     target_scaler.inverse_transform(preds.cpu().numpy())
+                # )
+                # labels_real = np.expm1(
+                #     target_scaler.inverse_transform(labels.cpu().numpy())
+                # )
+                preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+                labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
                 mae = np.mean(np.abs(preds_real - labels_real))
 
                 val_maes.append(mae)
@@ -366,12 +366,12 @@ def main():
 
             preds = model(imgs)
 
-            preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
-            labels_real = np.expm1(
-                target_scaler.inverse_transform(labels.cpu().numpy())
-            )
-            # preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
-            # labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
+            # preds_real = np.expm1(target_scaler.inverse_transform(preds.cpu().numpy()))
+            # labels_real = np.expm1(
+            #     target_scaler.inverse_transform(labels.cpu().numpy())
+            # )
+            preds_real = target_scaler.inverse_transform(preds.cpu().numpy())
+            labels_real = target_scaler.inverse_transform(labels.cpu().numpy())
             test_preds.extend(preds_real.flatten())
             test_labels.extend(labels_real.flatten())
 
