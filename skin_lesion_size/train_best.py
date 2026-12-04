@@ -26,7 +26,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_log")
+RESULTS_DIR = os.path.join("results", f"{config.TARGET_COL}_log_logCosh")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 
@@ -235,8 +235,8 @@ def main():
         weight_decay=best["weight_decay"],
     )
 
-    criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
-    # criterion = LogCoshLoss(reduction="none")
+    # criterion = nn.SmoothL1Loss(beta=0.5, reduction="none")
+    criterion = LogCoshLoss(reduction="none")
 
     best_val_mae = float("inf")
     epochs_without_improvement = 0
